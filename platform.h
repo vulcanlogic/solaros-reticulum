@@ -45,7 +45,10 @@ typedef struct {
     esp_err_t (*log)(solar_os_log_level_t level, const char *tag, const char *format, va_list args);
 #define RETICULUM_CALL(result, name, params, args) result (*call_##name) params;
 #define RETICULUM_VOID(name, params, args) RETICULUM_CALL(void, name, params, args)
+/* Retired entries preserve the layout understood by existing firmware. */
+#define RETICULUM_LEGACY_SLOT(result, name, params, args) RETICULUM_CALL(result, name, params, args)
 #include "port_calls.inc"
+#undef RETICULUM_LEGACY_SLOT
 #undef RETICULUM_VOID
 #undef RETICULUM_CALL
 } solar_os_reticulum_port_v1_t;

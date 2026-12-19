@@ -86,6 +86,9 @@ int shutdown()
     if (!initialized) {
         return SOLAR_OS_NATIVE_OK;
     }
+    if (error_call<solar_os_reticulum_stop, esp_err_t>() != ESP_OK) {
+        return SOLAR_OS_NATIVE_ERROR_BUSY;
+    }
     if (error_call<solar_os_lxmf_shutdown, esp_err_t>() != ESP_OK) {
         return SOLAR_OS_NATIVE_ERROR_BUSY;
     }

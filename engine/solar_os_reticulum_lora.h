@@ -5,7 +5,7 @@
 #include <microReticulum/Interface.h>
 
 extern "C" {
-#include "solar_os_radio.h"
+#include "solar_os_native_radio_abi.h"
 #include "solar_os_reticulum_lora_frame.h"
 }
 
@@ -16,7 +16,8 @@ namespace solar_os {
 // and releases the radio; this drives it. Transport calls loop().
 class ReticulumLoraInterface : public RNS::InterfaceImpl {
 public:
-    ReticulumLoraInterface(const solar_os_radio_handle_t &handle,
+    ReticulumLoraInterface(const solar_os_native_radio_api_v1_t &radio,
+                           solar_os_native_handle_t handle,
                            const solar_os_radio_config_t &config);
 
     uint32_t send_errors() const { return send_errors_; }
@@ -38,7 +39,8 @@ private:
     void back_to_receive();
     bool listen();
 
-    solar_os_radio_handle_t handle_;
+    const solar_os_native_radio_api_v1_t &radio_;
+    solar_os_native_handle_t handle_;
     solar_os_radio_config_t config_;
     solar_os_rnode_assembler_t assembler_;
     uint8_t packet_[SOLAR_OS_RNODE_MTU];

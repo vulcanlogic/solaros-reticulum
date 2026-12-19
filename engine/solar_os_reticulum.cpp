@@ -22,9 +22,11 @@ extern "C" {
 #include "solar_os_credentials.h"
 #include "solar_os_messaging.h"
 #include "solar_os_log.h"
-#include "solar_os_radio.h"
 #include "solar_os_time.h"
 }
+#include "solar_os_native_client.h"
+#include "solar_os_native_library_abi.h"
+#include "solar_os_native_support.h"
 #include "solar_os_reticulum_lora.h"
 #include "solar_os_reticulum_random.h"
 #include "solar_os_reticulum_tcp.h"
@@ -91,8 +93,10 @@ RNS::Interface tcp_interface({RNS::Type::NONE});
 solar_os::ReticulumTcpInterface *tcp_impl = nullptr;
 RNS::Interface lora_interface({RNS::Type::NONE});
 solar_os::ReticulumLoraInterface *lora_impl = nullptr;
-solar_os_radio_handle_t radio_handle = SOLAR_OS_RADIO_HANDLE_INIT;
+const solar_os_native_radio_api_v1_t *radio_api;
+solar_os_native_handle_t radio_handle;
 solar_os_radio_status_t radio_saved = {};
+bool radio_saved_valid;
 RNS::HAnnounceHandler announce_handler;
 
 AnnounceRecord announces[SOLAR_OS_RETICULUM_ANNOUNCE_LOG];
@@ -271,23 +275,33 @@ bool any_interface_online()
 }
 
 /* Gives the radio back as it was found, whoever had set it up. */
-void radio_release_locked()
+esp_err_t radio_release_locked()
 {
-    if (!solar_os_radio_handle_valid(&radio_handle)) {
-        return;
+    if (!radio_handle) return ESP_OK;
+    if (radio_saved_valid && radio_api->valid(radio_handle)) {
+        (void)radio_api->configure(radio_handle, &radio_saved.config);
+        if (radio_saved.state != SOLAR_OS_RADIO_STATE_UNKNOWN)
+            (void)radio_api->set_state(radio_handle, radio_saved.state);
     }
-    (void)solar_os_radio_handle_configure(&radio_handle, &radio_saved.config);
-    if (radio_saved.state != SOLAR_OS_RADIO_STATE_UNKNOWN) {
-        (void)solar_os_radio_handle_set_state(&radio_handle, radio_saved.state);
-    }
-    (void)solar_os_radio_release(&radio_handle);
-    radio_handle = SOLAR_OS_RADIO_HANDLE_INIT;
+    const int result = radio_api->close(radio_handle);
+    if (result != SOLAR_OS_NATIVE_OK && result != SOLAR_OS_NATIVE_ERROR_NOT_FOUND)
+        return solar_os_native_callback_result(result);
+    radio_handle = 0;
+    radio_saved_valid = false;
+    return ESP_OK;
 }
 
 esp_err_t radio_claim_locked(const char *radio, const char *profile)
 {
+    const auto *host = solar_os_native_library_host_v1();
+    radio_api = solar_os_native_radio_get(host->get_service,
+        SOLAR_OS_NATIVE_THROUGH(solar_os_native_radio_api_v1_t, profile_apply));
+    if (!radio_api) {
+        set_start_error("this firmware does not provide the packet radio service");
+        return ESP_ERR_NOT_SUPPORTED;
+    }
     solar_os_radio_info_t info{};
-    esp_err_t error = solar_os_radio_get_info(radio, &info);
+    esp_err_t error = solar_os_native_callback_result(radio_api->find(radio, &info));
     if (error != ESP_OK) {
         set_start_error("no radio named %s; see: radio list", radio);
         return error;
@@ -303,7 +317,7 @@ esp_err_t radio_claim_locked(const char *radio, const char *profile)
                         static_cast<unsigned>(SOLAR_OS_RNODE_FRAME_MAX));
         return ESP_ERR_NOT_SUPPORTED;
     }
-    error = solar_os_radio_claim(radio, "reticulum", &radio_handle);
+    error = solar_os_native_callback_result(radio_api->open(radio, "reticulum", &radio_handle));
     if (error != ESP_OK) {
         if (info.owner[0] != '\0') {
             set_start_error("radio %s is in use by %s", radio, info.owner);
@@ -314,12 +328,13 @@ esp_err_t radio_claim_locked(const char *radio, const char *profile)
         return error;
     }
     solar_os_radio_status_t configured{};
-    error = solar_os_radio_handle_get_status(&radio_handle, &radio_saved);
+    error = solar_os_native_callback_result(radio_api->status(radio_handle, &radio_saved));
     if (error == ESP_OK) {
-        error = solar_os_radio_handle_profile_apply(&radio_handle, profile);
+        radio_saved_valid = true;
+        error = solar_os_native_callback_result(radio_api->profile_apply(radio_handle, profile));
     }
     if (error == ESP_OK) {
-        error = solar_os_radio_handle_get_status(&radio_handle, &configured);
+        error = solar_os_native_callback_result(radio_api->status(radio_handle, &configured));
     }
     if (error != ESP_OK) {
         set_start_error("radio profile %s could not be applied to %s (%s)",
@@ -327,7 +342,7 @@ esp_err_t radio_claim_locked(const char *radio, const char *profile)
         radio_release_locked();
         return error;
     }
-    lora_impl = new solar_os::ReticulumLoraInterface(radio_handle,
+    lora_impl = new solar_os::ReticulumLoraInterface(*radio_api, radio_handle,
                                                      configured.config);
     lora_interface = lora_impl;
     lora_interface.mode(RNS::Type::Interface::MODE_FULL);
@@ -344,7 +359,7 @@ esp_err_t radio_claim_locked(const char *radio, const char *profile)
 }
 
 /* Undoes start, completed or not: interfaces, radio and destination. */
-void teardown_locked()
+esp_err_t teardown_locked()
 {
     try {
         if (tcp_interface) {
@@ -368,8 +383,8 @@ void teardown_locked()
     tcp_impl = nullptr;
     lora_interface.clear();
     lora_impl = nullptr;
-    radio_release_locked();
     destination = RNS::Destination({RNS::Type::NONE});
+    return radio_release_locked();
 }
 
 #if SOLAR_OS_PACKAGE_SERVICE_LXMF
@@ -628,6 +643,11 @@ esp_err_t solar_os_reticulum_start(const solar_os_reticulum_config_t *config)
         return ESP_ERR_INVALID_STATE;
     }
     start_error[0] = '\0';
+    error = radio_release_locked();
+    if (error != ESP_OK) {
+        set_start_error("previous radio claim could not be released");
+        return error;
+    }
     adopt_provider_clock();
     try {
         if (!instance_created) {
@@ -686,7 +706,7 @@ esp_err_t solar_os_reticulum_start(const solar_os_reticulum_config_t *config)
     }
     if (error != ESP_OK) {
         /* Leave nothing behind that would make the next start fail. */
-        teardown_locked();
+        (void)teardown_locked();
         return error;
     }
     memset(host, 0, sizeof(host));
@@ -716,7 +736,7 @@ esp_err_t solar_os_reticulum_stop(void)
     }
     Guard guard;
     if (!running) {
-        return ESP_OK;
+        return radio_release_locked();
     }
     running = false;
 #if SOLAR_OS_PACKAGE_SERVICE_LXMF
@@ -728,9 +748,9 @@ esp_err_t solar_os_reticulum_stop(void)
         SOLAR_OS_LOGE(TAG, "stop failed: %s", failure.what());
         counters.exceptions++;
     }
-    teardown_locked();
+    const esp_err_t error = teardown_locked();
     SOLAR_OS_LOGI(TAG, "stopped");
-    return ESP_OK;
+    return error;
 }
 
 void solar_os_reticulum_loop_once(void)

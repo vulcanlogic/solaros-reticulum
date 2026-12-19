@@ -21,9 +21,9 @@ constexpr int64_t kRecoverIntervalUs = 5000000LL;
 }  // namespace
 
 ReticulumLoraInterface::ReticulumLoraInterface(
-    const solar_os_radio_handle_t &handle,
+    const solar_os_native_radio_api_v1_t &radio, solar_os_native_handle_t handle,
     const solar_os_radio_config_t &config)
-    : RNS::InterfaceImpl("LoRaInterface"), handle_(handle), config_(config)
+    : RNS::InterfaceImpl("LoRaInterface"), radio_(radio), handle_(handle), config_(config)
 {
     config_.low_data_rate =
         solar_os_rnode_low_data_rate(config.spreading_factor,
@@ -53,7 +53,7 @@ bool ReticulumLoraInterface::start()
     /* The radio is given this interface's settings before it listens: they
      * are the profile's, with low-data-rate optimize set as an RNode sets
      * it. A radio that refuses them is one to bring back. */
-    lost_ = solar_os_radio_handle_configure(&handle_, &config_) != ESP_OK;
+    lost_ = radio_.configure(handle_, &config_) != SOLAR_OS_NATIVE_OK;
     _online = listen();
     lost_ = !_online;
     return _online;
@@ -74,7 +74,7 @@ void ReticulumLoraInterface::stop()
 bool ReticulumLoraInterface::listen()
 {
     if (!lost_ &&
-        solar_os_radio_handle_set_state(&handle_, SOLAR_OS_RADIO_STATE_RX) == ESP_OK) {
+        radio_.set_state(handle_, SOLAR_OS_RADIO_STATE_RX) == SOLAR_OS_NATIVE_OK) {
         return true;
     }
     const int64_t now = esp_timer_get_time();
@@ -82,8 +82,8 @@ bool ReticulumLoraInterface::listen()
         return false;
     }
     retry_at_us_ = now + kRecoverIntervalUs;
-    if (solar_os_radio_handle_configure(&handle_, &config_) != ESP_OK ||
-        solar_os_radio_handle_set_state(&handle_, SOLAR_OS_RADIO_STATE_RX) != ESP_OK) {
+    if (radio_.configure(handle_, &config_) != SOLAR_OS_NATIVE_OK ||
+        radio_.set_state(handle_, SOLAR_OS_RADIO_STATE_RX) != SOLAR_OS_NATIVE_OK) {
         return false;
     }
     recoveries_++;
@@ -109,12 +109,11 @@ void ReticulumLoraInterface::loop()
     }
     for (int budget = 0; budget < kReceiveBudget; budget++) {
         solar_os_radio_packet_t packet{};
-        const esp_err_t error =
-            solar_os_radio_handle_receive(&handle_, &packet, 0);
-        if (error == ESP_ERR_TIMEOUT) {
+        const int error = radio_.receive(handle_, &packet, 0);
+        if (error == SOLAR_OS_NATIVE_ERROR_TIMEOUT) {
             return; /* nothing heard */
         }
-        if (error != ESP_OK) {
+        if (error != SOLAR_OS_NATIVE_OK) {
             /* Not an empty channel: the radio is no longer listening. */
             lost_ = true;
             _online = false;
@@ -180,9 +179,8 @@ bool ReticulumLoraInterface::send_outgoing(const RNS::Bytes &data)
         memcpy(packet.data, frames[index].data, packet.len);
         const uint32_t timeout =
             std::max(kSendTimeoutFloorMs, airtime_ms(packet.len) * 2U + 500U);
-        const esp_err_t error =
-            solar_os_radio_handle_send(&handle_, &packet, timeout);
-        if (error != ESP_OK) {
+        const int error = radio_.send(handle_, &packet, timeout);
+        if (error != SOLAR_OS_NATIVE_OK) {
             send_errors_++;
             back_to_receive();
             return false;

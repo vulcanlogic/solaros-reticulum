@@ -27,7 +27,9 @@ int solar_os_reticulum_port_bind(const solar_os_reticulum_port_v1_t *port)
     result name params { return platform->call_##name args; }
 #define RETICULUM_VOID(name, params, args) \
     void name params { platform->call_##name args; }
+#define RETICULUM_LEGACY_SLOT(result, name, params, args)
 #include "port_calls.inc"
+#undef RETICULUM_LEGACY_SLOT
 #undef RETICULUM_VOID
 #undef RETICULUM_CALL
 
