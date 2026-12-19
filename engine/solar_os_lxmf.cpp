@@ -1,14 +1,18 @@
 #include "solar_os_lxmf.h"
+#include "reticulum_provider.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #include <exception>
+#include <mutex>
 #include <new>
 
 #if SOLAR_OS_RETICULUM_EXTERNAL
 #include "solar_os_native_jobs_abi.h"
 #include "solar_os_native_library_abi.h"
+#include "solar_os_native_client.h"
+#include "solar_os_native_support.h"
 extern "C" void solar_os_espdl_port_leave_task(void);
 #endif
 
@@ -260,7 +264,9 @@ StaticSemaphore_t lock_storage;
 /* Serialises profile edits, which write files, without holding lock. */
 SemaphoreHandle_t edit_lock = nullptr;
 StaticSemaphore_t edit_lock_storage;
-bool class_registered = false;
+const solar_os_native_message_provider_api_v1_t *provider_api;
+solar_os_native_handle_t class_handle;
+std::mutex discovery_lock;
 Instance *slots = nullptr;
 /* The Reticulum job is running; each instance listens while it is enabled. */
 bool job_attached = false;
@@ -2321,8 +2327,8 @@ solar_os_lxmf_config_t current_config(const Instance &in)
  * so a failed save leaves both as they were. */
 esp_err_t save_config(Instance &in, const solar_os_lxmf_config_t &next)
 {
-    const esp_err_t error =
-        solar_os_messaging_profile_save(in.id, &next, sizeof(next));
+    const esp_err_t error = solar_os_native_callback_result(
+        provider_api->profile_write(class_handle, in.id, &next, sizeof(next)));
     if (error == ESP_OK) {
         Guard guard;
         in.config = next;
@@ -2332,7 +2338,6 @@ esp_err_t save_config(Instance &in, const solar_os_lxmf_config_t &next)
 
 /* Caller holds edit_lock. */
 esp_err_t attach_instance(solar_os_messaging_provider_id_t id,
-                          const char *name,
                           const solar_os_lxmf_config_t &config)
 {
     Instance *in = nullptr;
@@ -2351,8 +2356,8 @@ esp_err_t attach_instance(solar_os_messaging_provider_id_t id,
             return ESP_ERR_NO_MEM;
         }
     }
-    const esp_err_t error = solar_os_messaging_instance_register(
-        id, SOLAR_OS_LXMF_CLASS, name, in);
+    const esp_err_t error = solar_os_native_callback_result(
+        provider_api->attach_instance(class_handle, id, in));
     if (error != ESP_OK) {
         return error;
     }
@@ -2427,8 +2432,8 @@ esp_err_t create_instance(const char *name, const char *display,
         }
     }
     solar_os_messaging_provider_id_t created = 0;
-    esp_err_t error = solar_os_messaging_instance_create(
-        SOLAR_OS_LXMF_CLASS, name, &config, sizeof(config), &created);
+    esp_err_t error = solar_os_native_callback_result(
+        provider_api->create_instance(class_handle, name, &config, sizeof(config), &created));
     if (error != ESP_OK) {
         return error;
     }
@@ -2439,7 +2444,7 @@ esp_err_t create_instance(const char *name, const char *display,
         (void)solar_os_messaging_instance_remove(created);
         return error;
     }
-    error = attach_instance(created, name, config);
+    error = attach_instance(created, config);
     if (error == ESP_OK && id != nullptr) {
         *id = created;
     }
@@ -2808,9 +2813,8 @@ void class_remove_finish(void *context, bool removed)
     xSemaphoreGive(edit_lock);
 }
 
-#if SOLAR_OS_RETICULUM_EXTERNAL
 template <auto Callback, typename... Args>
-esp_err_t provider_call(Args... args)
+int provider_call(Args... args)
 {
     esp_err_t result = ESP_FAIL;
     try {
@@ -2821,63 +2825,64 @@ esp_err_t provider_call(Args... args)
         SOLAR_OS_LOGE(TAG, "provider callback failed");
     }
     solar_os_espdl_port_leave_task();
-    return result;
+    return solar_os_native_result_value(result);
 }
-#define LXMF_CALLBACK(name) provider_call<name>
 bool restore_needed;
-#else
-#define LXMF_CALLBACK(name) name
-#endif
 
-const solar_os_messaging_provider_class_t lxmf_class = {
-    .name = SOLAR_OS_LXMF_CLASS,
-    .capabilities = SOLAR_OS_ENDPOINT_CAP_DIRECT | SOLAR_OS_ENDPOINT_CAP_ROOM |
-                    SOLAR_OS_ENDPOINT_CAP_ACK,
-    .connection_oriented = false,
-    .join = LXMF_CALLBACK(class_join),
+const solar_os_native_message_provider_operations_v1_t lxmf_operations = {
+    .create = [](void *, const char *name, int argc, const char *const *argv,
+        solar_os_messaging_provider_id_t *id) { return provider_call<class_create>(name, argc, argv, id); },
+    .configure = provider_call<class_configure>,
+    .connect = provider_call<class_connect>,
+    .join = provider_call<class_join>,
     .join_open = nullptr,
-    .leave = LXMF_CALLBACK(class_leave),
-    .direct_open = LXMF_CALLBACK(class_direct),
-    .connect = LXMF_CALLBACK(class_connect),
-    .create = LXMF_CALLBACK(class_create),
-    .configure = LXMF_CALLBACK(class_configure),
-    .settings_read = LXMF_CALLBACK(class_settings_read),
-    .settings_write = LXMF_CALLBACK(class_settings_write),
-    .normalize_target = LXMF_CALLBACK(class_normalize),
-    .remove_prepare = LXMF_CALLBACK(class_remove_prepare),
-    .remove_finish = class_remove_finish,
-#if SOLAR_OS_RETICULUM_EXTERNAL
-    .owner = &class_registered,
-#endif
+    .leave = provider_call<class_leave>,
+    .direct_open = provider_call<class_direct>,
+    .normalize_target = provider_call<class_normalize>,
+    .settings_read = [](void *, void *instance, solar_os_messaging_provider_id_t, uint32_t form,
+        solar_os_message_settings_v1_t *settings) { return provider_call<class_settings_read>(instance, form, settings); },
+    .settings_write = [](void *, void *instance, solar_os_messaging_provider_id_t, uint32_t form, const char *name,
+        const solar_os_message_setting_values_v1_t *settings, solar_os_messaging_provider_id_t *id) {
+            return provider_call<class_settings_write>(instance, form, name, settings, id);
+    },
+    .prepare_retire = provider_call<class_remove_prepare>,
+    .finish_retire = class_remove_finish,
 };
-#undef LXMF_CALLBACK
 
 }  // namespace
 
 esp_err_t solar_os_lxmf_init(void)
 {
-    esp_err_t error = ensure_slots();
+    return class_handle ? ESP_OK : ESP_ERR_INVALID_STATE;
+}
+
+esp_err_t solar_os_lxmf_discover(uint32_t lease)
+{
+    const std::lock_guard<std::mutex> discovery(discovery_lock);
+    const auto *host = solar_os_native_library_host_v1();
+    provider_api = solar_os_native_message_provider_get(host->get_service,
+        SOLAR_OS_NATIVE_THROUGH(solar_os_native_message_provider_api_v1_t, register_library_class));
+    if (!provider_api) return ESP_ERR_NOT_SUPPORTED;
+    esp_err_t error = reticulum_node_register(provider_api, lease);
+    if (error == ESP_OK) error = ensure_slots();
     if (error != ESP_OK) {
         return error;
     }
-    if (!class_registered) {
-        error = solar_os_messaging_class_register(&lxmf_class);
+    if (!class_handle) {
+        const solar_os_native_message_class_v1_t type = {
+            .name = SOLAR_OS_LXMF_CLASS,
+            .capabilities = SOLAR_OS_ENDPOINT_CAP_DIRECT | SOLAR_OS_ENDPOINT_CAP_ROOM |
+                            SOLAR_OS_ENDPOINT_CAP_ACK,
+            .connection_oriented = false,
+            .library_lease = lease, .user = nullptr, .operations = lxmf_operations,
+        };
+        error = solar_os_native_callback_result(provider_api->register_library_class(&type, &class_handle));
         if (error != ESP_OK) {
             return error;
         }
-        class_registered = true;
-    } else {
-#if SOLAR_OS_RETICULUM_EXTERNAL
-        if (!restore_needed) {
-            return ESP_OK;
-        }
-#else
-        return ESP_OK;
-#endif
-    }
-#if SOLAR_OS_RETICULUM_EXTERNAL
+    } else if (!restore_needed) return ESP_OK;
+
     restore_needed = false;
-#endif
     solar_os_messaging_provider_id_t cursor = 0;
     solar_os_messaging_provider_status_t status = {};
     while (solar_os_messaging_provider_next(&cursor, &status)) {
@@ -2885,13 +2890,14 @@ esp_err_t solar_os_lxmf_init(void)
             continue;
         }
         solar_os_lxmf_config_t config = {};
-        error = solar_os_messaging_profile_load(cursor, &config, sizeof(config));
+        error = solar_os_native_callback_result(
+            provider_api->profile_read(class_handle, cursor, &config, sizeof(config)));
         if (error == ESP_OK && !config_valid(config)) {
             error = ESP_ERR_INVALID_ARG;
         }
         if (error == ESP_OK) {
             EditGuard edit;
-            error = attach_instance(cursor, status.name, config);
+            error = attach_instance(cursor, config);
         }
         if (error != ESP_OK) {
             (void)solar_os_messaging_provider_set_status(
@@ -2981,6 +2987,7 @@ esp_err_t solar_os_lxmf_get_status(solar_os_messaging_provider_id_t id,
     if (status == nullptr) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (id == 0) return ESP_ERR_NOT_FOUND;
     if (solar_os_lxmf_init() != ESP_OK) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -3012,9 +3019,7 @@ esp_err_t solar_os_lxmf_get_status(solar_os_messaging_provider_id_t id,
 #if SOLAR_OS_RETICULUM_EXTERNAL
 extern "C" esp_err_t solar_os_lxmf_shutdown(void)
 {
-    if (!class_registered) {
-        return ESP_OK;
-    }
+    if (!slots) return ESP_OK;
     for (size_t i = 0; i < SOLAR_OS_LXMF_INSTANCE_MAX; ++i) {
         solar_os_messaging_provider_id_t id;
         {
@@ -3024,18 +3029,21 @@ extern "C" esp_err_t solar_os_lxmf_shutdown(void)
         if (id == 0) {
             continue;
         }
-        const esp_err_t result = solar_os_messaging_instance_detach(id, &lxmf_class);
+        const esp_err_t result = solar_os_native_callback_result(
+            provider_api->detach_instance(class_handle, id));
         if (result != ESP_OK) {
             restore_needed = true;
             return result;
         }
     }
-    const esp_err_t result = solar_os_messaging_class_unregister(&lxmf_class);
-    if (result != ESP_OK) {
-        restore_needed = true;
-        return result;
+    if (class_handle) {
+        const esp_err_t result = solar_os_native_callback_result(provider_api->close_class(class_handle));
+        if (result != ESP_OK) {
+            restore_needed = true;
+            return result;
+        }
+        class_handle = 0;
     }
-    class_registered = false;
     char *bodies = slots[0].pending_body;
     for (size_t i = 0; i < SOLAR_OS_LXMF_INSTANCE_MAX; ++i) {
         slots[i].~Instance();

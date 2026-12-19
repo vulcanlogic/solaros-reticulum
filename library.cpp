@@ -1,5 +1,6 @@
 #include "library.h"
 #include "reticulum_control.h"
+#include "reticulum_provider.h"
 #include "solar_os_native_client.h"
 #include "solar_os_native_message_provider_abi.h"
 #include "solar_os_native_support.h"
@@ -97,6 +98,9 @@ int shutdown()
     if (error_call<solar_os_lxmf_shutdown, esp_err_t>() != ESP_OK) {
         return SOLAR_OS_NATIVE_ERROR_BUSY;
     }
+    if (error_call<reticulum_node_unregister, esp_err_t>() != ESP_OK) {
+        return SOLAR_OS_NATIVE_ERROR_BUSY;
+    }
     solar_os_reticulum_random_shutdown();
     for (auto dtor = __module_dtor_end; dtor != __module_dtor_start;) {
         --dtor;
@@ -162,10 +166,10 @@ int stop_worker()
     return solar_os_native_result_value(error_call<solar_os_reticulum_stop, esp_err_t>());
 }
 
-int discover(solar_os_native_handle_t)
+int discover(solar_os_native_handle_t lease)
 {
     if (!initialized) return SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
-    return solar_os_native_result_value(error_call<solar_os_lxmf_init, esp_err_t>());
+    return solar_os_native_result_value(error_call<solar_os_lxmf_discover, esp_err_t>(lease));
 }
 
 const reticulum_control_v1_t control = {

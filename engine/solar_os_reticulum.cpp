@@ -1,4 +1,5 @@
 #include "solar_os_reticulum.h"
+#include "reticulum_provider.h"
 
 #include <ctype.h>
 #include <stdarg.h>
@@ -386,13 +387,15 @@ esp_err_t teardown_locked()
  * offered: once, so one the user removes stays removed, and on the first
  * start after an upgrade from a build without LXMF. */
 constexpr uint32_t kProfileLxmfOffered = 2U;
+const solar_os_native_message_provider_api_v1_t *messages_provider;
+solar_os_native_handle_t node_class;
 
 void offer_lxmf_default()
 {
     const solar_os_messaging_provider_id_t node = solar_os_reticulum_instance();
     uint32_t profile = 0U;
-    if (node == 0 || solar_os_messaging_profile_load(node, &profile,
-                                                     sizeof(profile)) != ESP_OK ||
+    if (node == 0 || messages_provider->profile_read(node_class, node, &profile,
+                                                     sizeof(profile)) != SOLAR_OS_NATIVE_OK ||
         profile >= kProfileLxmfOffered) {
         return;
     }
@@ -402,7 +405,7 @@ void offer_lxmf_default()
         return;
     }
     profile = kProfileLxmfOffered;
-    (void)solar_os_messaging_profile_save(node, &profile, sizeof(profile));
+    (void)messages_provider->profile_write(node_class, node, &profile, sizeof(profile));
 }
 
 esp_err_t create_instance_locked()
@@ -436,6 +439,26 @@ esp_err_t create_instance_locked()
 
 }  // namespace
 
+esp_err_t reticulum_node_register(const solar_os_native_message_provider_api_v1_t *provider,
+                                 solar_os_native_handle_t lease)
+{
+    if (node_class) return ESP_OK;
+    const solar_os_native_message_class_v1_t descriptor = {
+        .name = "reticulum", .capabilities = 0, .connection_oriented = false,
+        .library_lease = lease, .user = nullptr, .operations = {},
+    };
+    messages_provider = provider;
+    return solar_os_native_callback_result(provider->register_library_class(&descriptor, &node_class));
+}
+
+esp_err_t reticulum_node_unregister(void)
+{
+    if (!node_class) return ESP_OK;
+    const int result = messages_provider->close_class(node_class);
+    if (result == SOLAR_OS_NATIVE_OK) node_class = 0;
+    return solar_os_native_callback_result(result);
+}
+
 solar_os_messaging_provider_id_t solar_os_reticulum_instance(void)
 {
     static solar_os_messaging_provider_id_t instance = 0;
@@ -453,10 +476,8 @@ solar_os_messaging_provider_id_t solar_os_reticulum_instance(void)
     if (instance == 0) {
         const uint32_t profile_version = 1U;
         solar_os_messaging_provider_id_t created = 0;
-        if (solar_os_messaging_instance_create("reticulum", "reticulum",
-                                               &profile_version,
-                                               sizeof(profile_version),
-                                               &created) == ESP_OK) {
+        if (node_class && messages_provider->create_instance(node_class, "reticulum",
+                &profile_version, sizeof(profile_version), &created) == SOLAR_OS_NATIVE_OK) {
             instance = created;
             /* The identity is made with its instance and only then, so one
              * that goes missing later is reported rather than replaced. */

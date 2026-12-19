@@ -7,13 +7,14 @@
 #include "reticulum_control.h"
 #include "solar_os_native_client.h"
 #include "solar_os_native_job_abi.h"
+#include "solar_os_native_message_provider_abi.h"
 
 int app_main(int argc, char **argv);
 
 static solar_os_native_job_descriptor_v1_t job;
 static pthread_t task;
 static void (*worker_entry)(void *);
-static bool leased, joined, stopped, fail_start;
+static bool leased, discovery_leased, joined, stopped, fail_start;
 static unsigned resources;
 static const char *expected_host, *expected_radio, *expected_profile;
 static uint16_t expected_port;
@@ -48,11 +49,27 @@ static int discover(void)
     return SOLAR_OS_NATIVE_OK;
 }
 
+static int discover_provider(solar_os_native_handle_t lease)
+{
+    assert(discovery_leased && lease == 2);
+    return SOLAR_OS_NATIVE_OK;
+}
+
 static int acquire(const char *id, uint32_t version, uint32_t size,
     solar_os_native_handle_t *lease, const void **api)
 {
     assert(!strcmp(id, SOLAR_OS_RETICULUM_PROVIDER_ID));
-    assert(!leased && version == control.abi_version && size == sizeof(control));
+    if (version == SOLAR_OS_NATIVE_MESSAGE_PROVIDER_DISCOVERY_ABI) {
+        static const solar_os_native_message_provider_discovery_v1_t discovery = {
+            SOLAR_OS_NATIVE_MESSAGE_PROVIDER_DISCOVERY_ABI, sizeof(discovery), discover_provider,
+        };
+        assert(!discovery_leased && size == sizeof(discovery));
+        discovery_leased = true;
+        *lease = 2;
+        *api = &discovery;
+        return SOLAR_OS_NATIVE_OK;
+    }
+    assert(discovery_leased && !leased && version == control.abi_version && size == sizeof(control));
     leased = true;
     joined = stopped = false;
     *lease = 1;
@@ -62,6 +79,11 @@ static int acquire(const char *id, uint32_t version, uint32_t size,
 
 static int release(solar_os_native_handle_t lease)
 {
+    if (lease == 2) {
+        assert(discovery_leased && leased);
+        discovery_leased = false;
+        return SOLAR_OS_NATIVE_OK;
+    }
     assert(leased && lease == 1 && joined && (stopped || fail_start));
     leased = false;
     return SOLAR_OS_NATIVE_OK;

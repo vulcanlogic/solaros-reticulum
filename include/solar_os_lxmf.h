@@ -85,8 +85,11 @@ void solar_os_lxmf_settings_get(solar_os_lxmf_settings_t *settings);
 /* Saves the settings, which take effect on the worker's next pass. */
 esp_err_t solar_os_lxmf_settings_set(const solar_os_lxmf_settings_t *settings);
 
-/* Registers the lxmf messaging class and restores its saved instances. */
+/* Verifies that the lxmf class has been registered. */
 esp_err_t solar_os_lxmf_init(void);
+
+/* Registers the class using the current library lease and restores profiles. */
+esp_err_t solar_os_lxmf_discover(uint32_t library_lease);
 
 /* Creates the default instance, SOLAR_OS_LXMF_DEFAULT_INSTANCE, when no LXMF
  * instance exists. Reticulum calls it when it first makes a node identity. */
