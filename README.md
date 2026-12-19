@@ -7,7 +7,7 @@ the worker for `job start reticulum`, and the `messaging-reticulum` library.
 The worker holds a provider lease through shutdown. The library uses the
 SolarOS TCP, radio, contacts, credentials, filesystem, device identity, log,
 and messaging services. LXMF classes and profiles use the native provider API.
-The library still uses the firmware adapter for its remaining SDK calls.
+Runtime and cryptographic operations use versioned SolarOS services.
 
 After installing a matching module, use **Messages → Add instance → LXMF
 (Reticulum)** to configure an identity. Use **Start worker** in **Connections**
@@ -28,6 +28,10 @@ The library build also accepts `SOLAROS_RETICULUM_ENVIRONMENT` and
 `SOLAROS_RETICULUM_SDK_BUILD_DIR` to reuse a matching compile database.
 Each build verifies the ELF's relocations and imports.
 
+To include the signed bundle in a CID catalog build, pass
+`--module-root ../solaros-reticulum/packages` to CID's
+`deploy_modules.sh`.
+
 ## Source dependencies
 
 The [vendoring notes](vendor/microreticulum/README.solaros.md) record the
@@ -35,4 +39,4 @@ upstream revisions and SolarOS overlays. To regenerate the source tree, run
 `python3 scripts/vendor_microreticulum.py`. The initial source matches SolarOS
 `8f0de56e` on `dev/5.0.0`. SolarOS code retains its
 [Apache 2.0 notice](LICENSE.md), and vendored sources carry their respective
-licenses under `vendor/microreticulum/`.
+licenses under `vendor/`.

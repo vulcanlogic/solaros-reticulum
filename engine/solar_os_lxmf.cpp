@@ -1353,7 +1353,7 @@ bool prepare_propagation(Instance &in)
     if (solar_os_lxmf_stamp_start(&in.stamp, transient_id.data(),
                                   transient_id.size(),
                                   SOLAR_OS_LXMF_STAMP_ROUNDS_PROPAGATION) != ESP_OK ||
-        solar_os_crypto_random(in.stamp_candidate,
+        reticulum_random_bytes(in.stamp_candidate,
                                sizeof(in.stamp_candidate)) != ESP_OK) {
         end_stamp(in);
         fail(in, in.pending.request_id, "propagation stamp could not be made");

@@ -2,7 +2,7 @@
 
 #include "../Bytes.h"
 
-#include <meshcore/ed25519/ed_25519.h>
+#include <ed25519/ed_25519.h>
 
 #include "Random.h"
 

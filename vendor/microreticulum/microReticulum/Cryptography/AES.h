@@ -2,8 +2,8 @@
 
 #include "../Bytes.h"
 
-#if defined(SOLAR_OS_SDK_PSA_CRYPTO)
-#include <aes/esp_aes.h>
+#if defined(SOLAR_OS_RETICULUM_NATIVE_CRYPTO)
+#include "reticulum_host.h"
 #else
 #include <mbedtls/aes.h>
 #endif
@@ -45,16 +45,11 @@ namespace RNS { namespace Cryptography {
 			if (key.size() != KeyBits / 8 || iv.size() != 16 || length % 16 != 0) {
 				throw std::invalid_argument("Invalid AES-CBC key, IV or length");
 			}
-			uint8_t running_iv[16];
-			memcpy(running_iv, iv.data(), 16);
-#if defined(SOLAR_OS_SDK_PSA_CRYPTO)
-			esp_aes_context ctx;
-			esp_aes_init(&ctx);
-			int rc = esp_aes_setkey(&ctx, key.data(), KeyBits);
-			int mode = encrypt ? ESP_AES_ENCRYPT : ESP_AES_DECRYPT;
-			if (rc == 0) rc = esp_aes_crypt_cbc(&ctx, mode, length, running_iv, in, out);
-			esp_aes_free(&ctx);
+#if defined(SOLAR_OS_RETICULUM_NATIVE_CRYPTO)
+			int rc = reticulum_crypto()->aes_cbc(encrypt, key.data(), key.size(), iv.data(), in, length, out);
 #else
+			uint8_t running_iv[16];
+			memcpy(running_iv, iv.data(), sizeof(running_iv));
 			mbedtls_aes_context ctx;
 			mbedtls_aes_init(&ctx);
 			int mode = encrypt ? MBEDTLS_AES_ENCRYPT : MBEDTLS_AES_DECRYPT;

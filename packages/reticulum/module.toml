@@ -2,7 +2,7 @@ schema_version = 2
 type = "app"
 id = "reticulum"
 name = "Reticulum"
-version = "0.5.1"
+version = "0.5.2"
 description = "Reticulum command and managed TCP and LoRa messaging worker."
 target = "esp32s3"
 native_abi = 1
@@ -10,5 +10,5 @@ lifecycle_abi = 1
 minimum_host_api_size = 24
 required_capabilities = ["psram", "sd", "wifi"]
 artifact = "reticulum.app.elf"
-bundle_members = [{ id = "reticulum-worker", version = "0.5.1" }]
-dependencies = [{ id = "messaging-reticulum", version = "0.5.1" }]
+bundle_members = [{ id = "reticulum-worker", version = "0.5.2" }]
+dependencies = [{ id = "messaging-reticulum", version = "0.5.2" }]

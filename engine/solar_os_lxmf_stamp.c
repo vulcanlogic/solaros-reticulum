@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-#define HASH_LEN SOLAR_OS_CRYPTO_SHA256_LEN
+#define HASH_LEN RETICULUM_SHA256_SIZE
 #define HASH_BLOCK 64U
 #define ROUND_LEN 256U
 
@@ -10,13 +10,13 @@ static esp_err_t sha256_parts(const uint8_t *a, size_t a_len,
                               const uint8_t *b, size_t b_len,
                               uint8_t digest[HASH_LEN])
 {
-    solar_os_crypto_sha256_t sha;
-    solar_os_crypto_sha256_init(&sha);
-    esp_err_t err = solar_os_crypto_sha256_start(&sha);
-    if (err == ESP_OK) err = solar_os_crypto_sha256_update(&sha, a, a_len);
-    if (err == ESP_OK) err = solar_os_crypto_sha256_update(&sha, b, b_len);
-    if (err == ESP_OK) err = solar_os_crypto_sha256_finish(&sha, digest);
-    solar_os_crypto_sha256_free(&sha);
+    reticulum_sha256_t sha;
+    reticulum_sha256_init(&sha);
+    esp_err_t err = reticulum_sha256_start(&sha);
+    if (err == ESP_OK) err = reticulum_sha256_update(&sha, a, a_len);
+    if (err == ESP_OK) err = reticulum_sha256_update(&sha, b, b_len);
+    if (err == ESP_OK) err = reticulum_sha256_finish(&sha, digest);
+    reticulum_sha256_free(&sha);
     return err;
 }
 
@@ -31,14 +31,14 @@ static esp_err_t hmac_sha256(const uint8_t *key, size_t key_len,
     memset(pad, 0x36, sizeof(pad));
     for (size_t i = 0; i < key_len; i++) pad[i] ^= key[i];
 
-    solar_os_crypto_sha256_t sha;
-    solar_os_crypto_sha256_init(&sha);
-    esp_err_t err = solar_os_crypto_sha256_start(&sha);
-    if (err == ESP_OK) err = solar_os_crypto_sha256_update(&sha, pad, sizeof(pad));
-    if (err == ESP_OK) err = solar_os_crypto_sha256_update(&sha, a, a_len);
-    if (err == ESP_OK) err = solar_os_crypto_sha256_update(&sha, b, b_len);
-    if (err == ESP_OK) err = solar_os_crypto_sha256_finish(&sha, inner);
-    solar_os_crypto_sha256_free(&sha);
+    reticulum_sha256_t sha;
+    reticulum_sha256_init(&sha);
+    esp_err_t err = reticulum_sha256_start(&sha);
+    if (err == ESP_OK) err = reticulum_sha256_update(&sha, pad, sizeof(pad));
+    if (err == ESP_OK) err = reticulum_sha256_update(&sha, a, a_len);
+    if (err == ESP_OK) err = reticulum_sha256_update(&sha, b, b_len);
+    if (err == ESP_OK) err = reticulum_sha256_finish(&sha, inner);
+    reticulum_sha256_free(&sha);
     if (err != ESP_OK) return err;
 
     memset(pad, 0x5c, sizeof(pad));
@@ -111,8 +111,8 @@ esp_err_t solar_os_lxmf_stamp_start(solar_os_lxmf_stamp_t *stamp,
     stamp->material_len = material_len;
     stamp->rounds = rounds;
     stamp->built = 0;
-    solar_os_crypto_sha256_init(&stamp->workblock);
-    const esp_err_t err = solar_os_crypto_sha256_start(&stamp->workblock);
+    reticulum_sha256_init(&stamp->workblock);
+    const esp_err_t err = reticulum_sha256_start(&stamp->workblock);
     if (err != ESP_OK) solar_os_lxmf_stamp_end(stamp);
     return err;
 }
@@ -130,7 +130,7 @@ esp_err_t solar_os_lxmf_stamp_build(solar_os_lxmf_stamp_t *stamp,
         err = workblock_round(stamp->material, stamp->material_len,
                               stamp->built, round);
         if (err == ESP_OK) {
-            err = solar_os_crypto_sha256_update(&stamp->workblock, round, sizeof(round));
+            err = reticulum_sha256_update(&stamp->workblock, round, sizeof(round));
         }
         if (err == ESP_OK) stamp->built++;
     }
@@ -173,12 +173,12 @@ esp_err_t solar_os_lxmf_stamp_value(const solar_os_lxmf_stamp_t *stamp,
         return ESP_ERR_INVALID_ARG;
     }
     uint8_t digest[HASH_LEN];
-    solar_os_crypto_sha256_t sha;
-    solar_os_crypto_sha256_init(&sha);
-    esp_err_t err = solar_os_crypto_sha256_clone(&sha, &stamp->workblock);
-    if (err == ESP_OK) err = solar_os_crypto_sha256_update(&sha, candidate, SOLAR_OS_LXMF_STAMP_SIZE);
-    if (err == ESP_OK) err = solar_os_crypto_sha256_finish(&sha, digest);
-    solar_os_crypto_sha256_free(&sha);
+    reticulum_sha256_t sha;
+    reticulum_sha256_init(&sha);
+    esp_err_t err = reticulum_sha256_clone(&sha, &stamp->workblock);
+    if (err == ESP_OK) err = reticulum_sha256_update(&sha, candidate, SOLAR_OS_LXMF_STAMP_SIZE);
+    if (err == ESP_OK) err = reticulum_sha256_finish(&sha, digest);
+    reticulum_sha256_free(&sha);
     if (err == ESP_OK) *value = leading_zero_bits(digest);
     return err;
 }
@@ -221,5 +221,5 @@ esp_err_t solar_os_lxmf_stamp_search(const solar_os_lxmf_stamp_t *stamp,
 
 void solar_os_lxmf_stamp_end(solar_os_lxmf_stamp_t *stamp)
 {
-    if (stamp != NULL) solar_os_crypto_sha256_free(&stamp->workblock);
+    if (stamp != NULL) reticulum_sha256_free(&stamp->workblock);
 }

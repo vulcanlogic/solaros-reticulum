@@ -1,11 +1,16 @@
-#include "library.h"
+#include <pthread.h>
+
+#include "solar_os_lxmf.h"
+#include "solar_os_reticulum.h"
+extern "C" {
+#include "solar_os_log.h"
+}
 #include "reticulum_control.h"
 #include "reticulum_provider.h"
 #include "solar_os_native_client.h"
 #include "solar_os_native_message_provider_abi.h"
 #include "solar_os_native_support.h"
 
-extern "C" int solar_os_reticulum_port_bind(const solar_os_reticulum_port_v1_t *port);
 extern "C" int solar_os_reticulum_services_bind(solar_os_native_lookup_fn lookup);
 extern "C" int solar_os_espdl_port_bind(const solar_os_native_library_host_api_v1_t *host);
 extern "C" void solar_os_espdl_port_cleanup(void);
@@ -18,10 +23,11 @@ extern "C" unsigned char __module_eh_start[];
 extern "C" void (*__module_ctor_start[])(), (*__module_ctor_end[])();
 extern "C" void (*__module_dtor_start[])(), (*__module_dtor_end[])();
 extern "C" esp_err_t solar_os_lxmf_shutdown(void);
-extern "C" void solar_os_reticulum_random_shutdown(void);
 
 namespace {
 
+pthread_mutex_t init_lock = PTHREAD_MUTEX_INITIALIZER;
+bool frames_registered;
 bool initialized;
 alignas(16) unsigned char exception_frames[128];
 
@@ -52,23 +58,25 @@ void void_call(Args... args)
     }
 }
 
-int prepare(const solar_os_reticulum_port_v1_t *port)
+int initialize()
 {
-    if (initialized) {
-        return SOLAR_OS_NATIVE_OK;
-    }
-    const int result = solar_os_reticulum_port_bind(port);
-    if (result != SOLAR_OS_NATIVE_OK) {
-        return result;
-    }
-    __register_frame_info(__module_eh_start, exception_frames);
-    for (auto ctor = __module_ctor_start; ctor < __module_ctor_end; ++ctor) {
-        if (*ctor && reinterpret_cast<uintptr_t>(*ctor) != UINT32_MAX) {
-            (*ctor)();
+    if (pthread_mutex_lock(&init_lock) != 0) return SOLAR_OS_NATIVE_ERROR_NO_MEMORY;
+    if (!frames_registered) {
+        ExceptionScope scope;
+        __register_frame_info(__module_eh_start, exception_frames);
+        frames_registered = true;
+        try {
+            for (auto ctor = __module_ctor_start; ctor < __module_ctor_end; ++ctor) {
+                if (*ctor && reinterpret_cast<uintptr_t>(*ctor) != UINT32_MAX) (*ctor)();
+            }
+            initialized = true;
+        } catch (...) {
+            SOLAR_OS_LOGE("reticulum", "provider initialization failed");
         }
     }
-    initialized = true;
-    return SOLAR_OS_NATIVE_OK;
+    const int result = initialized ? SOLAR_OS_NATIVE_OK : SOLAR_OS_NATIVE_ERROR_FAILED;
+    pthread_mutex_unlock(&init_lock);
+    return result;
 }
 
 esp_err_t start(const solar_os_reticulum_config_t *config)
@@ -77,72 +85,27 @@ esp_err_t start(const solar_os_reticulum_config_t *config)
     return error == ESP_OK ? error_call<solar_os_reticulum_start, esp_err_t>(config) : error;
 }
 
-size_t announces(solar_os_reticulum_announce_t *records, size_t capacity)
-{
-    ExceptionScope scope;
-    try {
-        return solar_os_reticulum_announce_snapshot(records, capacity);
-    } catch (...) {
-        return 0;
-    }
-}
-
 int shutdown()
 {
-    if (!initialized) {
-        return SOLAR_OS_NATIVE_OK;
-    }
-    if (error_call<solar_os_reticulum_stop, esp_err_t>() != ESP_OK) {
-        return SOLAR_OS_NATIVE_ERROR_BUSY;
-    }
-    if (error_call<solar_os_lxmf_shutdown, esp_err_t>() != ESP_OK) {
-        return SOLAR_OS_NATIVE_ERROR_BUSY;
-    }
-    if (error_call<reticulum_node_unregister, esp_err_t>() != ESP_OK) {
-        return SOLAR_OS_NATIVE_ERROR_BUSY;
-    }
-    if (solar_os_lxmf_settings_close() != ESP_OK) {
-        return SOLAR_OS_NATIVE_ERROR_BUSY;
-    }
-    solar_os_reticulum_random_shutdown();
-    for (auto dtor = __module_dtor_end; dtor != __module_dtor_start;) {
-        --dtor;
-        if (*dtor && reinterpret_cast<uintptr_t>(*dtor) != UINT32_MAX) {
-            (*dtor)();
+    if (initialized) {
+        if (error_call<solar_os_reticulum_stop, esp_err_t>() != ESP_OK ||
+            error_call<solar_os_lxmf_shutdown, esp_err_t>() != ESP_OK ||
+            error_call<reticulum_node_unregister, esp_err_t>() != ESP_OK ||
+            solar_os_lxmf_settings_close() != ESP_OK) {
+            return SOLAR_OS_NATIVE_ERROR_BUSY;
+        }
+        for (auto dtor = __module_dtor_end; dtor != __module_dtor_start;) {
+            --dtor;
+            if (*dtor && reinterpret_cast<uintptr_t>(*dtor) != UINT32_MAX) (*dtor)();
         }
     }
-    __cxa_finalize(__dso_handle);
-    __deregister_frame_info(__module_eh_start);
+    if (frames_registered) {
+        __cxa_finalize(__dso_handle);
+        __deregister_frame_info(__module_eh_start);
+    }
     solar_os_espdl_port_cleanup();
-    initialized = false;
     return SOLAR_OS_NATIVE_OK;
 }
-
-const solar_os_reticulum_library_v1_t api = {
-    .abi_version = SOLAR_OS_RETICULUM_LIBRARY_ABI,
-    .struct_size = sizeof(api),
-    .prepare = prepare,
-    .start = start,
-    .stop = error_call<solar_os_reticulum_stop, esp_err_t>,
-    .step = void_call<solar_os_reticulum_loop_once>,
-    .note_stack_watermark = void_call<solar_os_reticulum_note_stack_watermark>,
-    .start_error = void_call<solar_os_reticulum_start_error>,
-    .status = error_call<solar_os_reticulum_get_status, esp_err_t>,
-    .identity_hash = error_call<solar_os_reticulum_identity_hash, esp_err_t>,
-    .identity_generate = error_call<solar_os_reticulum_identity_generate, esp_err_t>,
-    .identity_import = error_call<solar_os_reticulum_identity_import, esp_err_t>,
-    .identity_export = error_call<solar_os_reticulum_identity_export_private, esp_err_t>,
-    .announce = error_call<solar_os_reticulum_announce, esp_err_t>,
-    .announces = announces,
-    .lxmf_status = error_call<solar_os_lxmf_get_status, esp_err_t>,
-    .lxmf_announce = error_call<solar_os_lxmf_announce, esp_err_t>,
-    .lxmf_sync = error_call<solar_os_lxmf_sync, esp_err_t>,
-    .lxmf_identity_generate = error_call<solar_os_lxmf_identity_generate, esp_err_t>,
-    .lxmf_open = error_call<solar_os_lxmf_open, esp_err_t>,
-    .lxmf_normalize_hash = solar_os_lxmf_normalize_hash,
-    .lxmf_settings_get = void_call<solar_os_lxmf_settings_get>,
-    .lxmf_settings_set = error_call<solar_os_lxmf_settings_set, esp_err_t>,
-};
 
 int command(const reticulum_console_t *console, int argc, char **argv)
 {
@@ -171,8 +134,9 @@ int stop_worker()
 
 int discover(solar_os_native_handle_t lease)
 {
-    if (!initialized) return SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
-    return solar_os_native_result_value(error_call<solar_os_lxmf_discover, esp_err_t>(lease));
+    const int result = initialize();
+    return result == SOLAR_OS_NATIVE_OK ?
+        solar_os_native_result_value(error_call<solar_os_lxmf_discover, esp_err_t>(lease)) : result;
 }
 
 const reticulum_control_v1_t control = {
@@ -199,14 +163,14 @@ int select_api(uint32_t version, uint32_t size, const void **table)
 extern "C" int app_main(int, char **)
 {
     const auto *host = solar_os_native_library_host_v1();
-    if (solar_os_espdl_port_bind(host) != SOLAR_OS_NATIVE_OK ||
+    if (!host || solar_os_espdl_port_bind(host) != SOLAR_OS_NATIVE_OK ||
         solar_os_reticulum_services_bind(host->get_service) != SOLAR_OS_NATIVE_OK) {
         return SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
     }
     const solar_os_native_library_versioned_descriptor_v1_t descriptor = {
         {SOLAR_OS_NATIVE_LIBRARY_LIFECYCLE_ABI, sizeof(descriptor),
-         SOLAR_OS_RETICULUM_LIBRARY_ID, "Reticulum and LXMF provider",
-         reinterpret_cast<const solar_os_native_library_api_header_v1_t *>(&api), shutdown},
+         SOLAR_OS_RETICULUM_PROVIDER_ID, "Reticulum and LXMF provider",
+         reinterpret_cast<const solar_os_native_library_api_header_v1_t *>(&control), shutdown},
         select_api,
     };
     return host->register_library(&descriptor.base);

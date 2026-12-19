@@ -64,8 +64,8 @@ copied. Nothing else in this directory differs from the pinned revisions.
 | `microReticulum/Cryptography/HMAC.h` | HMAC on mbedtls; upstream's free-digest path feeds the digest twice |
 | `microReticulum/Cryptography/HKDF.cpp` | HKDF over the HMAC above; upstream ignores the context argument |
 | `microReticulum/Cryptography/AES.h` | AES-CBC on mbedtls |
-| `microReticulum/Cryptography/Ed25519.h` | Ed25519 on the orlp code in the SolarOS checkout's `src/vendor/meshcore/ed25519`, with input sizes checked |
-| `microReticulum/Cryptography/X25519.h` | X25519 on the reference code in the SolarOS checkout's `components/wireguard_lwip`, with input sizes checked |
+| `microReticulum/Cryptography/Ed25519.h` | Ed25519 on the orlp code in `vendor/crypto/ed25519`, with input sizes checked |
+| `microReticulum/Cryptography/X25519.h` | X25519 on the reference code in `vendor/crypto/x25519`, with input sizes checked |
 | `microReticulum/Cryptography/Random.h` | Every random byte from SolarOS's CTR-DRBG (`engine/solar_os_reticulum_random.c`); upstream's `randomnum` has 8 bits of entropy per call |
 | `RNG.h` | Seeds that generator when the Reticulum instance is made, in place of rweather's software RNG |
 | `microReticulum/Utilities/Memory.{h,cpp}` | No TLSF pools: containers use `operator new`, heap statistics come from `heap_caps_*` |
@@ -77,8 +77,7 @@ copied. Nothing else in this directory differs from the pinned revisions.
 - `CONFIG_COMPILER_CXX_EXCEPTIONS=y` (the library throws).
 - `USTORE_USE_UNIVERSALFS=1`, `RNS_USE_FS=1`, defined by the build that compiles
   the library; this tree alone builds nothing.
-- The X25519 overlay uses `crypto/refc/x25519.h` from SolarOS's
-  `components/wireguard_lwip`, so the compiling component must require it.
+- The Ed25519 and X25519 overlays use the sources in `vendor/crypto`.
 - `esp_fill_random()` is a true random source only while Wi-Fi or Bluetooth is
   on, or inside `bootloader_random_enable()`. SolarOS's generator is a CTR-DRBG
   seeded under one of those (the SAR ADC entropy source, with ADC reads held

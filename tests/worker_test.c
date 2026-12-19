@@ -44,11 +44,6 @@ static const reticulum_control_v1_t control = {
     .start = transport_start, .step = transport_step, .stop = transport_stop,
 };
 
-static int discover(void)
-{
-    return SOLAR_OS_NATIVE_OK;
-}
-
 static int discover_provider(solar_os_native_handle_t lease)
 {
     assert(discovery_leased && lease == 2);
@@ -137,8 +132,6 @@ static int note_resource(const char *name, uint32_t generation,
 
 static const void *lookup(const char *name, uint32_t abi, uint32_t size)
 {
-    static const solar_os_native_messages_api_v1_t messages =
-        {.abi_version = 1, .struct_size = sizeof(messages), .discover = discover};
     static const solar_os_native_library_service_api_v1_t libraries =
         {.abi_version = 1, .struct_size = sizeof(libraries), .acquire = acquire, .release = release};
     static const solar_os_native_thread_api_v1_t threads =
@@ -148,7 +141,6 @@ static const void *lookup(const char *name, uint32_t abi, uint32_t size)
     static const solar_os_native_jobs_api_v1_t jobs =
         {.abi_version = 1, .struct_size = sizeof(jobs), .find = find_job, .note_resource = note_resource};
     assert(abi == 1);
-    if (!strcmp(name, SOLAR_OS_NATIVE_MESSAGES_SERVICE) && size <= sizeof(messages)) return &messages;
     if (!strcmp(name, SOLAR_OS_NATIVE_LIBRARY_SERVICE) && size <= sizeof(libraries)) return &libraries;
     if (!strcmp(name, SOLAR_OS_NATIVE_THREAD_SERVICE) && size <= sizeof(threads)) return &threads;
     if (!strcmp(name, SOLAR_OS_NATIVE_TIME_SERVICE) && size <= sizeof(time)) return &time;

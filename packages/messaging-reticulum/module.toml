@@ -2,7 +2,7 @@ schema_version = 2
 type = "library"
 id = "messaging-reticulum"
 name = "Reticulum and LXMF provider"
-version = "0.5.1"
+version = "0.5.2"
 description = "Reticulum networking over TCP and LoRa, with the LXMF messaging provider."
 target = "esp32s3"
 native_abi = 1
@@ -11,10 +11,10 @@ minimum_host_api_size = 24
 required_capabilities = ["psram", "sd", "wifi"]
 required_services = [
     { name = "contacts", abi = 1, minimum_struct_size = 40 },
-    { name = "credentials", abi = 1, minimum_struct_size = 40 },
+    { name = "credentials", abi = 1, minimum_struct_size = 48 },
     { name = "messages", abi = 1, minimum_struct_size = 188 },
     { name = "messages.provider", abi = 1, minimum_struct_size = 48 },
-    { name = "memory", abi = 1, minimum_struct_size = 48 },
+    { name = "crypto", abi = 1, minimum_struct_size = 104 },
     { name = "settings.blob", abi = 1, minimum_struct_size = 24 },
     { name = "libc", abi = 1, minimum_struct_size = 72 },
     { name = "net", abi = 1, minimum_struct_size = 84 },

@@ -197,7 +197,7 @@ void solar_os_lxmf_settings_get(solar_os_lxmf_settings_t *settings)
     memset(settings, 0, sizeof(*settings));
 }
 
-esp_err_t solar_os_crypto_random(uint8_t *out, size_t len)
+esp_err_t reticulum_random_bytes(uint8_t *out, size_t len)
 {
     random_bytes(out, len);
     return ESP_OK;

@@ -12,6 +12,6 @@ if(SOLAROS_RETICULUM_SDK_BUILD_DIR)
 endif()
 add_custom_target(typed_elf ALL
     COMMAND "${Python3_EXECUTABLE}" "${RETICULUM_REPO}/build.py"
-        --firmware-project "${SOLAROS_FIRMWARE_PROJECT_DIR}" --module-id messaging-reticulum
+        --firmware-project "${SOLAROS_FIRMWARE_PROJECT_DIR}"
         --environment "${SOLAROS_RETICULUM_ENVIRONMENT}" --output "${CMAKE_CURRENT_BINARY_DIR}" ${SDK_ARGS}
     VERBATIM)

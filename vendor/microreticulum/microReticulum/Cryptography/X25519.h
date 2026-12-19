@@ -3,7 +3,7 @@
 #include "../Bytes.h"
 
 extern "C" {
-#include <crypto/refc/x25519.h>
+#include <x25519/x25519.h>
 }
 
 #include "Random.h"

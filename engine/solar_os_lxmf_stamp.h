@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
-#include "solar_os_crypto.h"
+#include "reticulum_crypto.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -30,7 +30,7 @@ extern "C" {
 #define SOLAR_OS_LXMF_STAMP_MATERIAL_MAX 32U
 
 typedef struct {
-    solar_os_crypto_sha256_t workblock;
+    reticulum_sha256_t workblock;
     uint8_t material[SOLAR_OS_LXMF_STAMP_MATERIAL_MAX];
     size_t material_len;
     uint32_t rounds;

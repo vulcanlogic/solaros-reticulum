@@ -16,7 +16,7 @@ ENGINE = HERE / "engine"
 VENDOR = HERE / "vendor" / "microreticulum"
 
 
-def build(root, sdk, output, module_id):
+def build(root, sdk, output):
     from fix_frames import fix
     from verify import remove_noop_relocations, verify
 
@@ -45,13 +45,13 @@ def build(root, sdk, output, module_id):
         obj = output / f"{index}-{source.stem}.o"
         args[args.index("-o") + 1] = str(obj)
         args.extend(["-fPIC", "-fvisibility=hidden", "-DSOLAR_OS_RETICULUM_EXTERNAL=1",
-                     f'-DSOLAR_OS_RETICULUM_LIBRARY_ID="{module_id}"',
+                     "-DSOLAR_OS_RETICULUM_NATIVE_CRYPTO=1",
                      "-DUSTORE_USE_UNIVERSALFS=1", "-DRNS_USE_FS=1", "-DRNS_LOG_LEVEL=4",
                      "-DRNS_PERSIST_PATHS=0", "-DRNS_PERSIST_KNOWN_DESTINATIONS=0",
                      "-DRNS_PERSIST_HASHLIST=0", "-DRNS_RESOURCE_MAX_TRANSFER_SIZE=131072",
                      "-I" + str(HERE), "-I" + str(ENGINE),
                      "-I" + str(VENDOR),
-                     "-I" + str(root / "components/wireguard_lwip/src")])
+                     "-I" + str(HERE / "vendor/crypto")])
         subprocess.run(args, cwd=entry["directory"], check=True)
         return obj
 
@@ -59,10 +59,10 @@ def build(root, sdk, output, module_id):
                ENGINE / "reticulum_files.cpp"]
     sources.extend(sorted((VENDOR / "microReticulum").rglob("*.cpp")))
     sources.extend(sorted((VENDOR / "microReticulum").rglob("*.c")))
-    sources.extend(root / "src/vendor/meshcore/ed25519" / name for name in (
-        "add_scalar.c", "fe.c", "ge.c", "key_exchange.c", "keypair.c", "sc.c",
+    sources.extend(HERE / "vendor/crypto/ed25519" / name for name in (
+        "fe.c", "ge.c", "keypair.c", "sc.c",
         "sha512.c", "sign.c", "verify.c"))
-    sources.append(root / "components/wireguard_lwip/src/crypto/refc/x25519.c")
+    sources.append(HERE / "vendor/crypto/x25519/x25519.c")
     sources.extend(ENGINE / f"solar_os_{name}" for name in (
         "reticulum.cpp", "reticulum_hdlc.c", "reticulum_lora.cpp", "reticulum_lora_frame.c",
         "reticulum_random.c", "reticulum_tcp.cpp", "lxmf.cpp", "lxmf_format.c",
@@ -89,7 +89,7 @@ def build(root, sdk, output, module_id):
     run("objcopy", "--keep-global-symbol=app_main", combined, local)
     run("g++", "-nostartfiles", "-nostdlib", "-shared", "-Wl,-Bsymbolic",
         "-Wl,-T," + str(runtime / "layout.ld"), "-Wl,-e,app_main", local, "-o", debug)
-    artifact = output / f"{module_id}.library.elf"
+    artifact = output / "messaging-reticulum.library.elf"
     shutil.copyfile(debug, artifact)
     remove_noop_relocations(artifact)
     fix(artifact)
@@ -108,7 +108,6 @@ if __name__ == "__main__":
                         help="matching SolarOS checkout (default: ../solar_os)")
     parser.add_argument("--sdk-build-dir", type=Path, help="reuse a matching SDK compile database")
     parser.add_argument("--output", type=Path, default=HERE / "build")
-    parser.add_argument("--module-id", choices=("reticulum", "messaging-reticulum"), default="reticulum")
     options = parser.parse_args()
     root = options.firmware_project.resolve()
     if not (root / "scripts" / "build_sdk.py").is_file() or not (root / "modules" / "espdl" / "verify.py").is_file():
@@ -117,4 +116,4 @@ if __name__ == "__main__":
     from build_sdk import prepare
 
     sdk = options.sdk_build_dir.resolve() if options.sdk_build_dir else prepare(root, options.environment, "reticulum")
-    build(root, sdk, options.output.resolve(), options.module_id)
+    build(root, sdk, options.output.resolve())

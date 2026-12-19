@@ -8,26 +8,32 @@
 
 #include "solar_os_lxmf_stamp.h"
 
-/* Host SHA-256 for solar_os_crypto; the firmware uses mbedTLS. */
-void solar_os_crypto_sha256_init(solar_os_crypto_sha256_t *sha) { memset(sha, 0, sizeof(*sha)); }
-void solar_os_crypto_sha256_free(solar_os_crypto_sha256_t *sha)
-{ EVP_MD_CTX_free(sha->ctx.pointer); memset(sha, 0, sizeof(*sha)); }
-esp_err_t solar_os_crypto_sha256_start(solar_os_crypto_sha256_t *sha)
+/* Host SHA-256 for the same stamp vectors used by the provider. */
+void reticulum_sha256_init(reticulum_sha256_t *sha) { sha->handle = 0; }
+void reticulum_sha256_free(reticulum_sha256_t *sha)
 {
-    if (sha->ctx.pointer == NULL) sha->ctx.pointer = EVP_MD_CTX_new();
-    sha->started = sha->ctx.pointer && EVP_DigestInit_ex(sha->ctx.pointer, EVP_sha256(), NULL);
-    return sha->started ? ESP_OK : ESP_ERR_NO_MEM;
+    EVP_MD_CTX_free((EVP_MD_CTX *)sha->handle);
+    sha->handle = 0;
 }
-esp_err_t solar_os_crypto_sha256_clone(solar_os_crypto_sha256_t *dst, const solar_os_crypto_sha256_t *src)
+static EVP_MD_CTX *get_context(reticulum_sha256_t *sha)
 {
-    if (dst->ctx.pointer == NULL) dst->ctx.pointer = EVP_MD_CTX_new();
-    dst->started = dst->ctx.pointer && EVP_MD_CTX_copy_ex(dst->ctx.pointer, src->ctx.pointer);
-    return dst->started ? ESP_OK : ESP_FAIL;
+    if (!sha->handle) sha->handle = (uintptr_t)EVP_MD_CTX_new();
+    return (EVP_MD_CTX *)sha->handle;
 }
-esp_err_t solar_os_crypto_sha256_update(solar_os_crypto_sha256_t *sha, const void *data, size_t size)
-{ return size == 0 || EVP_DigestUpdate(sha->ctx.pointer, data, size) ? ESP_OK : ESP_FAIL; }
-esp_err_t solar_os_crypto_sha256_finish(solar_os_crypto_sha256_t *sha, uint8_t digest[32])
-{ sha->started = false; return EVP_DigestFinal_ex(sha->ctx.pointer, digest, NULL) ? ESP_OK : ESP_FAIL; }
+esp_err_t reticulum_sha256_start(reticulum_sha256_t *sha)
+{
+    EVP_MD_CTX *context = get_context(sha);
+    return context && EVP_DigestInit_ex(context, EVP_sha256(), NULL) ? ESP_OK : ESP_FAIL;
+}
+esp_err_t reticulum_sha256_clone(reticulum_sha256_t *dst, const reticulum_sha256_t *src)
+{
+    EVP_MD_CTX *context = get_context(dst);
+    return context && EVP_MD_CTX_copy_ex(context, (EVP_MD_CTX *)src->handle) ? ESP_OK : ESP_FAIL;
+}
+esp_err_t reticulum_sha256_update(reticulum_sha256_t *sha, const void *data, size_t size)
+{ return size == 0 || EVP_DigestUpdate((EVP_MD_CTX *)sha->handle, data, size) ? ESP_OK : ESP_FAIL; }
+esp_err_t reticulum_sha256_finish(reticulum_sha256_t *sha, uint8_t digest[32])
+{ return EVP_DigestFinal_ex((EVP_MD_CTX *)sha->handle, digest, NULL) ? ESP_OK : ESP_FAIL; }
 
 static void from_hex(const char *hex, uint8_t *out, size_t len)
 {
@@ -59,11 +65,11 @@ static void check_workblock(const solar_os_lxmf_stamp_t *stamp, const char *expe
 {
     uint8_t digest[32];
     uint8_t want[32];
-    solar_os_crypto_sha256_t copy;
-    solar_os_crypto_sha256_init(&copy);
-    assert(solar_os_crypto_sha256_clone(&copy, &stamp->workblock) == ESP_OK);
-    assert(solar_os_crypto_sha256_finish(&copy, digest) == ESP_OK);
-    solar_os_crypto_sha256_free(&copy);
+    reticulum_sha256_t copy;
+    reticulum_sha256_init(&copy);
+    assert(reticulum_sha256_clone(&copy, &stamp->workblock) == ESP_OK);
+    assert(reticulum_sha256_finish(&copy, digest) == ESP_OK);
+    reticulum_sha256_free(&copy);
     from_hex(expected, want, sizeof(want));
     assert(memcmp(digest, want, sizeof(want)) == 0);
 }

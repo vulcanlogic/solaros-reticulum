@@ -8,14 +8,14 @@ RNS := ../vendor/microreticulum
 RNS_DEFS := -D_GNU_SOURCE -DUSTORE_USE_UNIVERSALFS=1 -DRNS_USE_FS=1 -DRNS_LOG_LEVEL=4 \
 	-DRNS_PERSIST_PATHS=0 -DRNS_PERSIST_KNOWN_DESTINATIONS=0 -DRNS_PERSIST_HASHLIST=0 \
 	-DRNS_RESOURCE_MAX_TRANSFER_SIZE=131072 '-DMBEDTLS_CONFIG_FILE="rns_mbedtls_config.h"'
-RNS_INC := -include host_stubs/host_compat.h -Ihost_stubs -I$(HOST) -I$(FIRMWARE)/src/vendor \
+RNS_INC := -include host_stubs/host_compat.h -Ihost_stubs -I$(HOST) -I../vendor/crypto \
 	-I$(FIRMWARE)/src/services -I$(FIRMWARE)/src -I$(FIRMWARE)/include \
-	-I$(FIRMWARE)/components/wireguard_lwip/src -isystem $(RNS) -isystem $(MBEDTLS)/include
+	-isystem $(RNS) -isystem $(MBEDTLS)/include
 RNS_SRCS := $(shell find $(RNS)/microReticulum -name '*.cpp' -o -name '*.c')
 RNS_OBJS := $(patsubst $(RNS)/%.cpp,$(BUILD_DIR)/rns/%.o,$(filter %.cpp,$(RNS_SRCS))) \
 	$(patsubst $(RNS)/%.c,$(BUILD_DIR)/rns/%.o,$(filter %.c,$(RNS_SRCS)))
 HOST_CRYPTO_OBJS := $(addprefix $(BUILD_DIR)/crypto/,md.o sha256.o sha512.o aes.o platform_util.o constant_time.o)
-CURVE_OBJS := $(addprefix $(BUILD_DIR)/ed25519/,add_scalar.o fe.o ge.o key_exchange.o keypair.o sc.o sha512.o sign.o verify.o)
+CURVE_OBJS := $(addprefix $(BUILD_DIR)/ed25519/,fe.o ge.o keypair.o sc.o sha512.o sign.o verify.o)
 
 TESTS := reticulum_hdlc_test reticulum_lora_frame_test lxmf_format_test lxmf_stamp_test worker_test
 ifneq ($(wildcard $(MBEDTLS)/library/sha256.c),)
@@ -56,11 +56,11 @@ $(BUILD_DIR)/crypto/%.o: $(MBEDTLS)/library/%.c
 	mkdir -p "$(@D)"
 	$(CC) $(CFLAGS) -w $(RNS_DEFS) $(RNS_INC) -c $< -o $@
 
-$(BUILD_DIR)/ed25519/%.o: $(FIRMWARE)/src/vendor/meshcore/ed25519/%.c
+$(BUILD_DIR)/ed25519/%.o: ../vendor/crypto/ed25519/%.c
 	mkdir -p "$(@D)"
 	$(CC) $(CFLAGS) -w $(RNS_DEFS) $(RNS_INC) -c $< -o $@
 
-$(BUILD_DIR)/x25519.o: $(FIRMWARE)/components/wireguard_lwip/src/crypto/refc/x25519.c | $(BUILD_DIR)
+$(BUILD_DIR)/x25519.o: ../vendor/crypto/x25519/x25519.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -w $(RNS_DEFS) $(RNS_INC) -c $< -o $@
 
 $(BUILD_DIR)/host_platform.o: host_stubs/host_platform.c | $(BUILD_DIR)

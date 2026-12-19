@@ -1,10 +1,13 @@
-#include "platform.h"
+#include "reticulum_crypto.h"
 #include "reticulum_host.h"
 
 #include <ctype.h>
-#include <fcntl.h>
 #include <stdarg.h>
 #include <string.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include "solar_os_log.h"
 
 #include "solar_os_native_client.h"
 #include "solar_os_native_support.h"
@@ -12,7 +15,8 @@
 #define SOLAR_OS_PRIVATE_CXX_RUNTIME_ONLY
 #include <espdl/port.c>
 
-static const solar_os_reticulum_port_v1_t *platform;
+static const solar_os_native_crypto_api_v1_t *crypto;
+const solar_os_native_crypto_api_v1_t *reticulum_crypto(void) { return crypto; }
 static const solar_os_native_contacts_api_v1_t *contacts;
 static const solar_os_native_credentials_api_v1_t *credentials;
 static const solar_os_native_fs_api_v1_t *files;
@@ -25,10 +29,12 @@ static const solar_os_native_memory_status_api_v1_t *memory_status;
 
 int solar_os_reticulum_services_bind(solar_os_native_lookup_fn lookup)
 {
+    crypto = solar_os_native_crypto_get(lookup,
+        SOLAR_OS_NATIVE_THROUGH(solar_os_native_crypto_api_v1_t, secure_random_reseed));
     contacts = solar_os_native_contacts_get(lookup,
         SOLAR_OS_NATIVE_THROUGH(solar_os_native_contacts_api_v1_t, flush));
     credentials = solar_os_native_credentials_get(lookup,
-        SOLAR_OS_NATIVE_THROUGH(solar_os_native_credentials_api_v1_t, wipe));
+        SOLAR_OS_NATIVE_THROUGH(solar_os_native_credentials_api_v1_t, location));
     files = solar_os_native_fs_get(lookup,
         SOLAR_OS_NATIVE_THROUGH(solar_os_native_fs_api_v1_t, replace));
     identity = solar_os_native_identity_get(lookup,
@@ -41,32 +47,12 @@ int solar_os_reticulum_services_bind(solar_os_native_lookup_fn lookup)
         SOLAR_OS_NATIVE_THROUGH(solar_os_native_clock_api_v1_t, get));
     memory_status = solar_os_native_memory_status_get(lookup,
         SOLAR_OS_NATIVE_THROUGH(solar_os_native_memory_status_api_v1_t, status));
-    return contacts && credentials && files && identity && logging && messages && wall_clock && memory_status ?
+    return crypto && contacts && credentials && files && identity && logging && messages && wall_clock && memory_status ?
         SOLAR_OS_NATIVE_OK : SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
 }
 
 #undef isprint
 #undef isxdigit
-
-int solar_os_reticulum_port_bind(const solar_os_reticulum_port_v1_t *port)
-{
-    if (!port || port->abi_version != SOLAR_OS_RETICULUM_PORT_ABI ||
-        port->struct_size < sizeof(*port) || port->sdk_layout != SOLAR_OS_RETICULUM_PORT_LAYOUT) {
-        return SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
-    }
-    platform = port;
-    return SOLAR_OS_NATIVE_OK;
-}
-
-#define RETICULUM_CALL(result, name, params, args) \
-    result name params { return platform->call_##name args; }
-#define RETICULUM_VOID(name, params, args) \
-    void name params { platform->call_##name args; }
-#define RETICULUM_LEGACY_SLOT(result, name, params, args)
-#include "port_calls.inc"
-#undef RETICULUM_LEGACY_SLOT
-#undef RETICULUM_VOID
-#undef RETICULUM_CALL
 
 int *__errno(void) { return libc_api->errno_location(); }
 int __xpg_strerror_r(int error, char *out, size_t size) { return libc_api->error_text(error, out, size); }
@@ -177,28 +163,41 @@ int usleep(useconds_t delay)
     return 0;
 }
 
-int open(const char *path, int flags, ...)
+int getentropy(void *out, size_t size)
 {
-    mode_t mode = 0;
-    if ((flags & O_CREAT) != 0) {
-        va_list args;
-        va_start(args, flags);
-        mode = (mode_t)va_arg(args, int);
-        va_end(args);
-    }
-    return platform->file_open(path, flags, mode);
+    if (size <= 256 && crypto->secure_random(out, size) == SOLAR_OS_NATIVE_OK) return 0;
+    errno = EIO;
+    return -1;
 }
 
-int fcntl(int fd, int command, ...)
+uint32_t arc4random(void)
 {
-    int flags = 0;
-    if (command == F_SETFL) {
-        va_list args;
-        va_start(args, command);
-        flags = va_arg(args, int);
-        va_end(args);
-    }
-    return platform->file_control(fd, command, flags);
+    uint32_t value;
+    if (getentropy(&value, sizeof(value)) != 0) abort();
+    return value;
+}
+
+/* The linked C++ runtime has a file-backed random_device fallback.
+ * Its entropy sources here use getentropy and arc4random. */
+ssize_t read(int fd, void *out, size_t size)
+{
+    (void)fd;
+    (void)out;
+    (void)size;
+    errno = EBADF;
+    return -1;
+}
+
+uint32_t esp_random(void)
+{
+    uint32_t value = 0;
+    if (crypto->random((uint8_t *)&value, sizeof(value)) != SOLAR_OS_NATIVE_OK) abort();
+    return value;
+}
+
+esp_err_t reticulum_random_bytes(uint8_t *out, size_t size)
+{
+    return solar_os_native_callback_result(crypto->random(out, size));
 }
 
 esp_err_t solar_os_log_write(solar_os_log_level_t level, const char *tag, const char *format, ...)
@@ -291,6 +290,11 @@ esp_err_t solar_os_credentials_read_secret(solar_os_credential_id_t id,
     return solar_os_native_callback_result(credentials->read_secret(id, secret, capacity, size));
 }
 
+const char *solar_os_credentials_location(void)
+{
+    return credentials->location();
+}
+
 void solar_os_credentials_wipe(void *buffer, size_t size)
 {
     credentials->wipe(buffer, size);
@@ -302,22 +306,6 @@ void solar_os_identity_get_hostname(char *buffer, size_t capacity)
     solar_os_identity_v1_t device;
     buffer[0] = '\0';
     if (identity->get(&device) == SOLAR_OS_NATIVE_OK) strlcpy(buffer, device.hostname, capacity);
-}
-
-esp_err_t solar_os_storage_default_path(const char *relative, char *out, size_t capacity)
-{
-    return solar_os_native_callback_result(files->default_path(relative, out, capacity));
-}
-
-esp_err_t solar_os_storage_mkdir(const char *path)
-{
-    return solar_os_native_callback_result(files->mkdir(path, false, false));
-}
-
-esp_err_t solar_os_storage_replace_file(const char *staged, const char *active, const char *backup)
-{
-    const solar_os_native_fs_replacement_v1_t replacement = {staged, active, backup};
-    return solar_os_native_callback_result(files->replace(&replacement, 1));
 }
 
 esp_err_t solar_os_messaging_conversation_get(solar_os_conversation_id_t id,
@@ -405,4 +393,48 @@ void *solar_os_memory_calloc(size_t count, size_t size, solar_os_memory_class_t 
         memset(result, 0, count * size);
     }
     return result;
+}
+
+void reticulum_sha256_init(reticulum_sha256_t *state)
+{
+    state->handle = 0;
+}
+
+void reticulum_sha256_free(reticulum_sha256_t *state)
+{
+    if (state->handle) crypto->close(state->handle);
+    state->handle = 0;
+}
+
+static int ensure_hash(reticulum_sha256_t *state)
+{
+    if (state->handle) return SOLAR_OS_NATIVE_OK;
+    solar_os_native_handle_t handle;
+    const int result = crypto->hash_create(&handle);
+    if (result == SOLAR_OS_NATIVE_OK) state->handle = handle;
+    return result;
+}
+
+esp_err_t reticulum_sha256_start(reticulum_sha256_t *state)
+{
+    int result = ensure_hash(state);
+    if (result == SOLAR_OS_NATIVE_OK) result = crypto->hash_start(state->handle);
+    return solar_os_native_callback_result(result);
+}
+
+esp_err_t reticulum_sha256_update(reticulum_sha256_t *state, const void *bytes, size_t size)
+{
+    return solar_os_native_callback_result(crypto->hash_update(state->handle, bytes, size));
+}
+
+esp_err_t reticulum_sha256_finish(reticulum_sha256_t *state, uint8_t digest[32])
+{
+    return solar_os_native_callback_result(crypto->hash_finish(state->handle, digest));
+}
+
+esp_err_t reticulum_sha256_clone(reticulum_sha256_t *target, const reticulum_sha256_t *source)
+{
+    int result = ensure_hash(target);
+    if (result == SOLAR_OS_NATIVE_OK) result = crypto->hash_clone(target->handle, source->handle);
+    return solar_os_native_callback_result(result);
 }
