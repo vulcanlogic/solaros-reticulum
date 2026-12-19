@@ -11,9 +11,8 @@
 
 #include <exception>
 #include <memory>
+#include <mutex>
 
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 #include "esp_timer.h"
 
 #include <microReticulum.h>
@@ -55,8 +54,7 @@ public:
                            const RNS::Bytes &app_data) override;
 };
 
-SemaphoreHandle_t lock = nullptr;
-StaticSemaphore_t lock_storage;
+std::mutex lock;
 bool initialized = false;
 bool running = false;
 /* Set by a start after the first; the worker reseeds the random generator,
@@ -99,12 +97,8 @@ AnnounceRecord announces[SOLAR_OS_RETICULUM_ANNOUNCE_LOG];
 size_t announce_next = 0U;
 size_t announce_count = 0U;
 
-class Guard {
-public:
-    Guard() { xSemaphoreTake(lock, portMAX_DELAY); }
-    ~Guard() { xSemaphoreGive(lock); }
-    Guard(const Guard &) = delete;
-    Guard &operator=(const Guard &) = delete;
+struct Guard {
+    std::lock_guard<std::mutex> held{lock};
 };
 
 void log_bridge(const char *message, RNS::LogLevel level)
@@ -244,21 +238,12 @@ void text_hash(const RNS::Bytes &hash, char *out)
     hex_into(hash.data(), hash.size(), out, SOLAR_OS_RETICULUM_HASH_HEX_LEN);
 }
 
-void adopt_provider_clock()
+void check_provider_clock()
 {
-    struct timeval now = {};
-    gettimeofday(&now, nullptr);
-    if (now.tv_sec >= kMinimumSaneTime) {
-        return;
-    }
     uint64_t epoch_ms = 0;
     if (solar_os_time_get_utc_epoch_ms(&epoch_ms) == ESP_OK &&
         static_cast<time_t>(epoch_ms / 1000ULL) >= kMinimumSaneTime) {
-        now.tv_sec = static_cast<time_t>(epoch_ms / 1000ULL);
-        now.tv_usec = 0;
-        if (settimeofday(&now, nullptr) == 0) {
-            return;
-        }
+        return;
     }
     SOLAR_OS_LOGW(TAG, "system clock is not set; announces carry a "
                        "1970 timestamp until time is synchronised");
@@ -497,11 +482,6 @@ solar_os_messaging_provider_id_t solar_os_reticulum_instance(void)
 
 esp_err_t solar_os_reticulum_init(void)
 {
-    /* The worker's first start and a shell command can get here together:
-     * a function-local static is made exactly once. */
-    static const SemaphoreHandle_t made =
-        xSemaphoreCreateMutexStatic(&lock_storage);
-    lock = made;
     Guard guard;
     if (initialized) {
         return ESP_OK;
@@ -661,7 +641,7 @@ esp_err_t solar_os_reticulum_start(const solar_os_reticulum_config_t *config)
         set_start_error("previous radio claim could not be released");
         return error;
     }
-    adopt_provider_clock();
+    check_provider_clock();
     try {
         if (!instance_created) {
             error = create_instance_locked();

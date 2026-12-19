@@ -20,6 +20,10 @@
 #include <time.h>
 #include <stdio.h>
 
+#if SOLAR_OS_RETICULUM_EXTERNAL
+#include "reticulum_host.h"
+#endif
+
 using namespace RNS;
 
 //LogLevel _level = LOG_VERBOSE;
@@ -54,7 +58,10 @@ const char* RNS::getLevelName(LogLevel level) {
 }
 
 const char* RNS::getTimeString() {
-#ifdef ARDUINO
+#if SOLAR_OS_RETICULUM_EXTERNAL
+	reticulum_log_time(_datetime, sizeof(_datetime));
+	return _datetime;
+#elif defined(ARDUINO)
 	uint64_t time = Utilities::OS::ltime();
 	if (time < 86400000) {
 		snprintf(_datetime, sizeof(_datetime), "%02d:%02d:%02d.%03d", (int)(time/3600000), (int)((time/60000)%60), (int)((time/1000)%60), (int)(time%1000));

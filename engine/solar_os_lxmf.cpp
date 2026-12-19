@@ -20,7 +20,6 @@ extern "C" void solar_os_espdl_port_leave_task(void);
 #include "esp_attr.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #include "solar_os_lxmf_internal.h"
@@ -260,11 +259,9 @@ struct PropagationNode {
     uint8_t hops;
 };
 
-SemaphoreHandle_t lock = nullptr;
-StaticSemaphore_t lock_storage;
+std::mutex lock;
 /* Serialises profile edits, which write files, without holding lock. */
-SemaphoreHandle_t edit_lock = nullptr;
-StaticSemaphore_t edit_lock_storage;
+std::mutex edit_lock;
 const solar_os_native_message_provider_api_v1_t *provider_api;
 solar_os_native_handle_t class_handle;
 std::mutex discovery_lock;
@@ -384,28 +381,11 @@ EXT_RAM_BSS_ATTR
 #endif
 char inbound_body[SOLAR_OS_MESSAGING_BODY_MAX];
 
-class Guard {
-public:
-    Guard() { xSemaphoreTake(lock, portMAX_DELAY); }
-    ~Guard() { xSemaphoreGive(lock); }
-    Guard(const Guard &) = delete;
-    Guard &operator=(const Guard &) = delete;
-};
-
-class EditGuard {
-public:
-    EditGuard() { xSemaphoreTake(edit_lock, portMAX_DELAY); }
-    ~EditGuard() { xSemaphoreGive(edit_lock); }
-    EditGuard(const EditGuard &) = delete;
-    EditGuard &operator=(const EditGuard &) = delete;
-};
+struct Guard { std::lock_guard<std::mutex> held{lock}; };
+struct EditGuard { std::lock_guard<std::mutex> held{edit_lock}; };
 
 esp_err_t ensure_slots()
 {
-    if (lock == nullptr) {
-        lock = xSemaphoreCreateMutexStatic(&lock_storage);
-        edit_lock = xSemaphoreCreateMutexStatic(&edit_lock_storage);
-    }
     if (slots != nullptr) {
         return ESP_OK;
     }
@@ -2775,7 +2755,7 @@ bool listening(const Instance &in)
 esp_err_t class_remove_prepare(void *context)
 {
     Instance &in = *static_cast<Instance *>(context);
-    xSemaphoreTake(edit_lock, portMAX_DELAY);
+    edit_lock.lock();
     {
         Guard guard;
         in.removing = true;
@@ -2785,7 +2765,7 @@ esp_err_t class_remove_prepare(void *context)
         if (esp_timer_get_time() > deadline) {
             Guard guard;
             in.removing = false;
-            xSemaphoreGive(edit_lock);
+            edit_lock.unlock();
             return ESP_ERR_TIMEOUT;
         }
         vTaskDelay(pdMS_TO_TICKS(20));
@@ -2805,7 +2785,7 @@ void class_remove_finish(void *context, bool removed)
         }
         in.removing = false;
     }
-    xSemaphoreGive(edit_lock);
+    edit_lock.unlock();
 }
 
 template <auto Callback, typename... Args>
