@@ -10,7 +10,6 @@
 #include <exception>
 #include <memory>
 
-#include "solar_os_config.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "esp_timer.h"
@@ -30,10 +29,8 @@ extern "C" {
 #include "solar_os_reticulum_lora.h"
 #include "solar_os_reticulum_random.h"
 #include "solar_os_reticulum_tcp.h"
-#if SOLAR_OS_PACKAGE_SERVICE_LXMF
 #include "solar_os_lxmf.h"
 #include "solar_os_lxmf_internal.h"
-#endif
 
 namespace {
 
@@ -77,9 +74,7 @@ void set_start_error(const char *format, ...)
     vsnprintf(start_error, sizeof(start_error), format, args);
     va_end(args);
 }
-#if SOLAR_OS_PACKAGE_SERVICE_LXMF
 bool interface_was_online = false;
-#endif
 solar_os_reticulum_status_t counters = {};
 char host[SOLAR_OS_RETICULUM_HOST_MAX + 1U] = {};
 uint16_t port = 0;
@@ -387,7 +382,6 @@ esp_err_t teardown_locked()
     return radio_release_locked();
 }
 
-#if SOLAR_OS_PACKAGE_SERVICE_LXMF
 /* The node instance's profile records whether the default LXMF instance was
  * offered: once, so one the user removes stays removed, and on the first
  * start after an upgrade from a build without LXMF. */
@@ -410,7 +404,6 @@ void offer_lxmf_default()
     profile = kProfileLxmfOffered;
     (void)solar_os_messaging_profile_save(node, &profile, sizeof(profile));
 }
-#endif
 
 esp_err_t create_instance_locked()
 {
@@ -673,9 +666,7 @@ esp_err_t solar_os_reticulum_start(const solar_os_reticulum_config_t *config)
             SOLAR_OS_LOGE(TAG, "%s (%s)", start_error, esp_err_to_name(error));
             return error;
         }
-#if SOLAR_OS_PACKAGE_SERVICE_LXMF
         offer_lxmf_default();
-#endif
         destination = RNS::Destination(
             identity,
             RNS::Type::Destination::IN,
@@ -697,10 +688,8 @@ esp_err_t solar_os_reticulum_start(const solar_os_reticulum_config_t *config)
                 error = ESP_ERR_INVALID_STATE;
             }
         }
-#if SOLAR_OS_PACKAGE_SERVICE_LXMF
         (void)solar_os::lxmf::attach(identity);
         interface_was_online = false;
-#endif
     } catch (const std::exception &failure) {
         SOLAR_OS_LOGE(TAG, "start failed: %s", failure.what());
         set_start_error("start failed: %s", failure.what());
@@ -742,9 +731,7 @@ esp_err_t solar_os_reticulum_stop(void)
         return radio_release_locked();
     }
     running = false;
-#if SOLAR_OS_PACKAGE_SERVICE_LXMF
     solar_os::lxmf::detach();
-#endif
     try {
         RNS::Transport::persist_data();
     } catch (const std::exception &failure) {
@@ -775,7 +762,6 @@ void solar_os_reticulum_loop_once(void)
     }
     try {
         reticulum.loop();
-#if SOLAR_OS_PACKAGE_SERVICE_LXMF
         /* An announce before an interface is up has nowhere to go. */
         const bool online = any_interface_online();
         if (online && !interface_was_online) {
@@ -783,7 +769,6 @@ void solar_os_reticulum_loop_once(void)
         }
         interface_was_online = online;
         solar_os::lxmf::tick();
-#endif
     } catch (const std::exception &failure) {
         SOLAR_OS_LOGE(TAG, "loop exception: %s", failure.what());
         counters.exceptions++;

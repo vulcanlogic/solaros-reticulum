@@ -6,11 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "solar_os_config.h"
 #include "solar_os_reticulum.h"
-#if SOLAR_OS_PACKAGE_SERVICE_LXMF
 #include "solar_os_lxmf.h"
-#endif
 extern "C" {
 #include "solar_os_credentials.h"
 #include "solar_os_memory.h"
@@ -66,7 +63,6 @@ static void reticulum_usage(const reticulum_console_t *io)
     console_writeln(io, "  reticulum identity export --private");
     console_writeln(io, "  reticulum announce");
     console_writeln(io, "  reticulum announces");
-#if SOLAR_OS_PACKAGE_SERVICE_LXMF
     console_writeln(io, "  reticulum lxmf status [instance]");
     console_writeln(io, "  reticulum lxmf announce [instance]");
     console_writeln(io, "  reticulum lxmf sync [instance]");
@@ -74,7 +70,6 @@ static void reticulum_usage(const reticulum_console_t *io)
     console_writeln(io, "  reticulum lxmf propagation interval <minutes>|off");
     console_writeln(io, "  reticulum lxmf open <destination-hex>");
     console_writeln(io, "  reticulum lxmf identity generate <instance> [--force]");
-#endif
     console_writeln(
         io, "start: job start reticulum <host> [port] [lora <radio> <profile>]");
     console_writeln(io, "       job start reticulum lora <radio> <profile>");
@@ -219,7 +214,6 @@ static void reticulum_announces(const reticulum_console_t *io)
     }
 }
 
-#if SOLAR_OS_PACKAGE_SERVICE_LXMF
 /* Each LXMF instance, or only the one named; false when the name is not one. */
 static bool reticulum_lxmf_next(const char *only, solar_os_messaging_provider_id_t *cursor,
                                 solar_os_messaging_provider_status_t *status)
@@ -440,7 +434,6 @@ static bool reticulum_lxmf(const reticulum_console_t *io, int argc, char **argv)
     }
     return false;
 }
-#endif
 
 void solar_os_reticulum_command(const reticulum_console_t *io, int argc, char **argv)
 {
@@ -472,11 +465,9 @@ void solar_os_reticulum_command(const reticulum_console_t *io, int argc, char **
         reticulum_announces(io);
         return;
     }
-#if SOLAR_OS_PACKAGE_SERVICE_LXMF
     if (argc >= 3 && strcmp(argv[1], "lxmf") == 0 &&
         reticulum_lxmf(io, argc, argv)) {
         return;
     }
-#endif
     reticulum_usage(io);
 }
