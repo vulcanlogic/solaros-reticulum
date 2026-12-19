@@ -5,9 +5,9 @@ the LXMF messaging provider for SolarOS. Run `pkg install reticulum` from a
 matching SolarOS 5.0.0 catalog. This installs the `reticulum` shell command,
 the worker for `job start reticulum`, and the `messaging-reticulum` library.
 The worker holds a provider lease through shutdown. The library uses the
-SolarOS TCP, radio, contacts, credentials, filesystem, device identity, and log services.
-It still requires the firmware's Reticulum adapter for the remaining SDK
-calls.
+SolarOS TCP, radio, contacts, credentials, filesystem, device identity, log,
+and messaging services. The firmware's Reticulum adapter still handles LXMF
+class registration, saved provider profiles, and the remaining SDK calls.
 
 After installing a matching module, use **Messages → Add instance → LXMF
 (Reticulum)** to configure an identity. Use **Start worker** in **Connections**

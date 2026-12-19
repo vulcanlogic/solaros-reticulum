@@ -17,6 +17,7 @@ static const solar_os_native_credentials_api_v1_t *credentials;
 static const solar_os_native_fs_api_v1_t *files;
 static const solar_os_native_identity_api_v1_t *identity;
 static const solar_os_native_log_api_v1_t *logging;
+static const solar_os_native_messages_api_v1_t *messages;
 
 int solar_os_reticulum_services_bind(solar_os_native_lookup_fn lookup)
 {
@@ -30,7 +31,9 @@ int solar_os_reticulum_services_bind(solar_os_native_lookup_fn lookup)
         SOLAR_OS_NATIVE_THROUGH(solar_os_native_identity_api_v1_t, get));
     logging = solar_os_native_log_get(lookup,
         SOLAR_OS_NATIVE_THROUGH(solar_os_native_log_api_v1_t, vwrite));
-    return contacts && credentials && files && identity && logging ?
+    messages = solar_os_native_messages_get(lookup,
+        SOLAR_OS_NATIVE_THROUGH(solar_os_native_messages_api_v1_t, outbox_update));
+    return contacts && credentials && files && identity && logging && messages ?
         SOLAR_OS_NATIVE_OK : SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
 }
 
@@ -198,6 +201,81 @@ esp_err_t solar_os_storage_replace_file(const char *staged, const char *active, 
 {
     const solar_os_native_fs_replacement_v1_t replacement = {staged, active, backup};
     return solar_os_native_callback_result(files->replace(&replacement, 1));
+}
+
+esp_err_t solar_os_messaging_conversation_get(solar_os_conversation_id_t id,
+    solar_os_messaging_conversation_t *conversation)
+{
+    return solar_os_native_callback_result(messages->conversation_get(id, conversation));
+}
+
+size_t solar_os_messaging_conversation_snapshot(solar_os_messaging_conversation_t *conversations,
+    size_t capacity)
+{
+    return messages->conversation_snapshot(conversations, capacity);
+}
+
+esp_err_t solar_os_messaging_conversation_upsert(const solar_os_messaging_conversation_upsert_t *request,
+    solar_os_conversation_id_t *id)
+{
+    return solar_os_native_callback_result(messages->conversation_upsert(request, id));
+}
+
+esp_err_t solar_os_messaging_instance_remove(solar_os_messaging_provider_id_t id)
+{
+    return solar_os_native_callback_result(messages->provider_remove(id));
+}
+
+esp_err_t solar_os_messaging_join_update(solar_os_messaging_provider_id_t id, const char *target,
+    solar_os_messaging_join_state_t state, const char *detail)
+{
+    return solar_os_native_callback_result(messages->join_update(id, target, state, detail));
+}
+
+esp_err_t solar_os_messaging_open_direct(solar_os_messaging_provider_id_t id, const char *target,
+    solar_os_conversation_id_t *conversation)
+{
+    return solar_os_native_callback_result(messages->open_direct(id, target, conversation));
+}
+
+esp_err_t solar_os_messaging_outbox_peek(solar_os_messaging_provider_id_t id,
+    solar_os_messaging_outbound_t *request)
+{
+    return solar_os_native_callback_result(messages->outbox_peek(id, request));
+}
+
+esp_err_t solar_os_messaging_outbox_update(uint32_t request, solar_os_delivery_state_t state, const char *detail)
+{
+    return solar_os_native_callback_result(messages->outbox_update(request, state, detail));
+}
+
+esp_err_t solar_os_messaging_provider_get_status(solar_os_messaging_provider_id_t id,
+    solar_os_messaging_provider_status_t *status)
+{
+    const int result = messages->provider_info(id, status);
+    if (result == SOLAR_OS_NATIVE_OK) status->last_error = solar_os_native_callback_result(status->last_error);
+    return solar_os_native_callback_result(result);
+}
+
+bool solar_os_messaging_provider_next(solar_os_messaging_provider_id_t *cursor,
+    solar_os_messaging_provider_status_t *status)
+{
+    if (!messages->provider_next(cursor, status)) return false;
+    status->last_error = solar_os_native_callback_result(status->last_error);
+    return true;
+}
+
+esp_err_t solar_os_messaging_provider_set_status(solar_os_messaging_provider_id_t id,
+    bool running, bool connected, esp_err_t error, const char *detail)
+{
+    return solar_os_native_callback_result(messages->provider_set_status(id, running, connected,
+        solar_os_native_result_value(error), detail));
+}
+
+esp_err_t solar_os_messaging_publish_inbound(const solar_os_messaging_inbound_t *request,
+    bool *inserted, solar_os_message_key_t *key)
+{
+    return solar_os_native_callback_result(messages->publish_inbound(request, inserted, key));
 }
 
 void *solar_os_memory_calloc(size_t count, size_t size, solar_os_memory_class_t placement, const char *tag)
