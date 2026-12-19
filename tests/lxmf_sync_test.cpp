@@ -57,6 +57,22 @@ esp_err_t reticulum_node_register(const solar_os_native_message_provider_api_v1_
 
 extern "C" {
 
+const solar_os_native_fs_api_v1_t *reticulum_fs(void)
+{
+    static const solar_os_native_fs_api_v1_t files = [] {
+        solar_os_native_fs_api_v1_t api = {};
+        api.read_at = [](const char *, uint64_t, void *, size_t, size_t *read) -> int {
+            *read = 0;
+            return SOLAR_OS_NATIVE_ERROR_NOT_FOUND;
+        };
+        api.write = [](const char *, const void *, size_t, bool) -> int {
+            return SOLAR_OS_NATIVE_OK;
+        };
+        return api;
+    }();
+    return &files;
+}
+
 const solar_os_native_library_host_api_v1_t *solar_os_native_library_host_v1(void)
 {
     static const solar_os_native_jobs_api_v1_t jobs = [] {

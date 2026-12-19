@@ -1,17 +1,29 @@
 #include "solar_os_lxmf.h"
 
 #include <string.h>
+#include <pthread.h>
 
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
+#include "solar_os_native_client.h"
+#include "solar_os_native_support.h"
 
-#include "solar_os_saved_config.h"
-
-static SemaphoreHandle_t settings_lock;
-static StaticSemaphore_t settings_lock_storage;
-static solar_os_saved_config_t settings_file;
+static pthread_mutex_t settings_lock = PTHREAD_MUTEX_INITIALIZER;
+static solar_os_native_handle_t settings_file;
+static const solar_os_native_saved_config_api_v1_t *storage;
 static solar_os_lxmf_settings_t settings;
 static bool settings_loaded;
+
+static const solar_os_lxmf_settings_t default_settings = {
+    .version = 2U,
+    .sync_interval_min = SOLAR_OS_LXMF_SYNC_INTERVAL_DEFAULT,
+};
+
+static int open_settings(void)
+{
+    if (settings_file) return SOLAR_OS_NATIVE_OK;
+    const solar_os_native_library_host_api_v1_t *host = solar_os_native_library_host_v1();
+    storage = solar_os_native_saved_config_get(host->get_service, sizeof(*storage));
+    return storage ? storage->open("lxmf", &settings_file) : SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
+}
 
 static bool settings_valid(const void *data, size_t length)
 {
@@ -34,32 +46,24 @@ static void load_locked(void)
     }
     solar_os_lxmf_settings_t loaded = {0};
     size_t length = 0U;
-    if (solar_os_saved_config_load(&settings_file, "lxmf", "lxmf", "settings", &loaded,
-                                   sizeof(loaded), &length, settings_valid) == ESP_OK) {
+    if (open_settings() == SOLAR_OS_NATIVE_OK &&
+        storage->load(settings_file, &loaded, sizeof(loaded), &length, settings_valid) == SOLAR_OS_NATIVE_OK) {
         settings = loaded;
     } else {
-        settings = (solar_os_lxmf_settings_t){
-            .version = 2U,
-            .sync_interval_min = SOLAR_OS_LXMF_SYNC_INTERVAL_DEFAULT,
-        };
+        settings = default_settings;
     }
     settings_loaded = true;
 }
 
-static void lock_settings(void)
-{
-    if (settings_lock == NULL) {
-        settings_lock = xSemaphoreCreateMutexStatic(&settings_lock_storage);
-    }
-    xSemaphoreTake(settings_lock, portMAX_DELAY);
-}
-
 void solar_os_lxmf_settings_get(solar_os_lxmf_settings_t *out)
 {
-    lock_settings();
+    if (pthread_mutex_lock(&settings_lock)) {
+        *out = default_settings;
+        return;
+    }
     load_locked();
     *out = settings;
-    xSemaphoreGive(settings_lock);
+    pthread_mutex_unlock(&settings_lock);
 }
 
 esp_err_t solar_os_lxmf_settings_set(const solar_os_lxmf_settings_t *next)
@@ -67,12 +71,22 @@ esp_err_t solar_os_lxmf_settings_set(const solar_os_lxmf_settings_t *next)
     if (next == NULL || !settings_valid(next, sizeof(*next))) {
         return ESP_ERR_INVALID_ARG;
     }
-    lock_settings();
-    const esp_err_t error = solar_os_saved_config_save(&settings_file, "lxmf", next, sizeof(*next));
+    if (pthread_mutex_lock(&settings_lock)) return ESP_ERR_NO_MEM;
+    int result = open_settings();
+    if (result == SOLAR_OS_NATIVE_OK) result = storage->save(settings_file, next, sizeof(*next));
+    const esp_err_t error = solar_os_native_callback_result(result);
     if (error == ESP_OK) {
         settings = *next;
         settings_loaded = true;
     }
-    xSemaphoreGive(settings_lock);
+    pthread_mutex_unlock(&settings_lock);
     return error;
+}
+
+esp_err_t solar_os_lxmf_settings_close(void)
+{
+    if (!settings_file) return ESP_OK;
+    const int result = storage->close(settings_file);
+    if (result == SOLAR_OS_NATIVE_OK) settings_file = 0;
+    return solar_os_native_callback_result(result);
 }

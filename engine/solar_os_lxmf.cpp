@@ -1,5 +1,6 @@
 #include "solar_os_lxmf.h"
 #include "reticulum_provider.h"
+#include "reticulum_host.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -334,13 +335,11 @@ void delivered_load()
         return;
     }
     /* Read in place: the worker stack has no room for a copy. */
-    FILE *file = fopen(kDeliveredPath, "rb");
-    const bool valid = file != nullptr &&
-        fread(delivered, sizeof(*delivered), 1U, file) == 1U &&
+    size_t read = 0;
+    const bool valid =
+        reticulum_fs()->read_at(kDeliveredPath, 0, delivered, sizeof(*delivered), &read) == SOLAR_OS_NATIVE_OK &&
+        read == sizeof(*delivered) &&
         delivered->count <= kDeliveredMax && delivered->next < kDeliveredMax;
-    if (file != nullptr) {
-        fclose(file);
-    }
     if (!valid) {
         memset(delivered, 0, sizeof(*delivered));
     }
@@ -357,11 +356,7 @@ void delivered_add(uint64_t id)
         delivered->count++;
     }
     /* Messages are rare next to announces: one small write each. */
-    FILE *file = fopen(kDeliveredPath, "wb");
-    if (file != nullptr) {
-        (void)fwrite(delivered, sizeof(*delivered), 1U, file);
-        fclose(file);
-    }
+    (void)reticulum_fs()->write(kDeliveredPath, delivered, sizeof(*delivered), false);
 }
 /* Worker thread only: announces have changed contacts not yet stored. */
 bool contacts_dirty = false;

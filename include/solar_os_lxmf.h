@@ -84,6 +84,7 @@ typedef struct {
 void solar_os_lxmf_settings_get(solar_os_lxmf_settings_t *settings);
 /* Saves the settings, which take effect on the worker's next pass. */
 esp_err_t solar_os_lxmf_settings_set(const solar_os_lxmf_settings_t *settings);
+esp_err_t solar_os_lxmf_settings_close(void);
 
 /* Verifies that the lxmf class has been registered. */
 esp_err_t solar_os_lxmf_init(void);

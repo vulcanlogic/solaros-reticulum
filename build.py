@@ -55,7 +55,8 @@ def build(root, sdk, output, module_id):
         subprocess.run(args, cwd=entry["directory"], check=True)
         return obj
 
-    sources = [HERE / "library.cpp", HERE / "port.c", ENGINE / "reticulum_command.cpp"]
+    sources = [HERE / "library.cpp", HERE / "port.c", ENGINE / "reticulum_command.cpp",
+               ENGINE / "reticulum_files.cpp"]
     sources.extend(sorted((VENDOR / "microReticulum").rglob("*.cpp")))
     sources.extend(sorted((VENDOR / "microReticulum").rglob("*.c")))
     sources.extend(root / "src/vendor/meshcore/ed25519" / name for name in (

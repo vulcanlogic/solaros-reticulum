@@ -101,6 +101,9 @@ int shutdown()
     if (error_call<reticulum_node_unregister, esp_err_t>() != ESP_OK) {
         return SOLAR_OS_NATIVE_ERROR_BUSY;
     }
+    if (solar_os_lxmf_settings_close() != ESP_OK) {
+        return SOLAR_OS_NATIVE_ERROR_BUSY;
+    }
     solar_os_reticulum_random_shutdown();
     for (auto dtor = __module_dtor_end; dtor != __module_dtor_start;) {
         --dtor;

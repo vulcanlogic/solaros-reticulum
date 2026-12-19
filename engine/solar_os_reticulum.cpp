@@ -1,11 +1,12 @@
 #include "solar_os_reticulum.h"
 #include "reticulum_provider.h"
+#include "reticulum_files.h"
+#include "reticulum_host.h"
 
 #include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <sys/time.h>
 
 #include <exception>
@@ -16,7 +17,6 @@
 #include "esp_timer.h"
 
 #include <microReticulum.h>
-#include <microStore/Adapters/UniversalFileSystem.h>
 
 extern "C" {
 #include "solar_os_credentials.h"
@@ -410,17 +410,16 @@ void offer_lxmf_default()
 
 esp_err_t create_instance_locked()
 {
-    mkdir(kStorageRoot, 0775);
+    if (reticulum_fs()->mkdir(kStorageRoot, false, true) != SOLAR_OS_NATIVE_OK) return ESP_FAIL;
     /* A handle to shared state: microReticulum keeps its own copy. */
     microStore::FileSystem filesystem =
-        microStore::Adapters::UniversalFileSystem(kStorageRoot);
+        reticulum_filesystem(kStorageRoot);
     if (!filesystem.init()) {
         return ESP_FAIL;
     }
     RNS::Utilities::OS::register_filesystem(filesystem);
     reticulum = RNS::Reticulum();
-    /* The constructor resets the storage path to ".", and microStore's POSIX
-     * adapter does not put its base path in front of a relative one. */
+    /* The constructor resets the storage path to ".". */
     RNS::Reticulum::storagepath(kStorageRoot);
     reticulum.transport_enabled(false);
     reticulum.probe_destination_enabled(false);

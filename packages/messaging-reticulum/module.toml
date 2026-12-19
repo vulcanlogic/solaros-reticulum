@@ -15,7 +15,7 @@ required_services = [
     { name = "messages", abi = 1, minimum_struct_size = 188 },
     { name = "messages.provider", abi = 1, minimum_struct_size = 48 },
     { name = "memory", abi = 1, minimum_struct_size = 48 },
-    { name = "thread", abi = 1, minimum_struct_size = 64 },
+    { name = "settings.blob", abi = 1, minimum_struct_size = 24 },
     { name = "libc", abi = 1, minimum_struct_size = 52 },
     { name = "net", abi = 1, minimum_struct_size = 84 },
 ]

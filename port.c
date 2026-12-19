@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "reticulum_host.h"
 
 #include <ctype.h>
 #include <fcntl.h>
@@ -15,6 +16,7 @@ static const solar_os_reticulum_port_v1_t *platform;
 static const solar_os_native_contacts_api_v1_t *contacts;
 static const solar_os_native_credentials_api_v1_t *credentials;
 static const solar_os_native_fs_api_v1_t *files;
+const solar_os_native_fs_api_v1_t *reticulum_fs(void) { return files; }
 static const solar_os_native_identity_api_v1_t *identity;
 static const solar_os_native_log_api_v1_t *logging;
 static const solar_os_native_messages_api_v1_t *messages;
