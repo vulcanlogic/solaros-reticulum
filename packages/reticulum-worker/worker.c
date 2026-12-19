@@ -49,22 +49,24 @@ static bool parse_port(const char *text, uint16_t *port)
     return true;
 }
 
-static bool lora_keyword(const char *text)
+static bool argument_is(const char *text, const char *word)
 {
-    return strlen(text) == 4 && memcmp(text, "lora", 4) == 0;
+    const size_t size = strlen(word);
+    return strlen(text) == size && memcmp(text, word, size) == 0;
 }
 
 static bool parse_arguments(int argc, char **argv, worker_configuration_t *config)
 {
     *config = (worker_configuration_t){.port = RETICULUM_DEFAULT_PORT};
-    int i = 1;
+    if (argc < 1 || !argv) return false;
+    int i = argument_is(argv[0], SOLAR_OS_RETICULUM_JOB_NAME) ? 1 : 0;
     if (argc <= i) return false;
-    if (!lora_keyword(argv[i])) {
+    if (!argument_is(argv[i], "lora")) {
         if (!copy_argument(config->host, sizeof(config->host), argv[i++])) return false;
-        if (i < argc && !lora_keyword(argv[i]) && !parse_port(argv[i++], &config->port)) return false;
+        if (i < argc && !argument_is(argv[i], "lora") && !parse_port(argv[i++], &config->port)) return false;
     }
     if (i == argc) return true;
-    return argc - i == 3 && lora_keyword(argv[i]) &&
+    return argc - i == 3 && argument_is(argv[i], "lora") &&
         copy_argument(config->radio, sizeof(config->radio), argv[i + 1]) &&
         copy_argument(config->profile, sizeof(config->profile), argv[i + 2]);
 }
