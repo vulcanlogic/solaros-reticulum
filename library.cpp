@@ -1,9 +1,11 @@
 #include "library.h"
 #include "reticulum_control.h"
+#include "solar_os_native_client.h"
 #include "solar_os_native_message_provider_abi.h"
 #include "solar_os_native_support.h"
 
 extern "C" int solar_os_reticulum_port_bind(const solar_os_reticulum_port_v1_t *port);
+extern "C" int solar_os_reticulum_services_bind(solar_os_native_lookup_fn lookup);
 extern "C" int solar_os_espdl_port_bind(const solar_os_native_library_host_api_v1_t *host);
 extern "C" void solar_os_espdl_port_cleanup(void);
 extern "C" void solar_os_espdl_port_leave_task(void);
@@ -190,7 +192,8 @@ int select_api(uint32_t version, uint32_t size, const void **table)
 extern "C" int app_main(int, char **)
 {
     const auto *host = solar_os_native_library_host_v1();
-    if (solar_os_espdl_port_bind(host) != SOLAR_OS_NATIVE_OK) {
+    if (solar_os_espdl_port_bind(host) != SOLAR_OS_NATIVE_OK ||
+        solar_os_reticulum_services_bind(host->get_service) != SOLAR_OS_NATIVE_OK) {
         return SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
     }
     const solar_os_native_library_versioned_descriptor_v1_t descriptor = {

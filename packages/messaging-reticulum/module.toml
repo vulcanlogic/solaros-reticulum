@@ -10,6 +10,9 @@ lifecycle_abi = 1
 minimum_host_api_size = 24
 required_capabilities = ["psram", "sd", "wifi"]
 required_services = [
+    { name = "contacts", abi = 1, minimum_struct_size = 40 },
+    { name = "credentials", abi = 1, minimum_struct_size = 40 },
+    { name = "fs", abi = 1, minimum_struct_size = 88 },
     { name = "memory", abi = 1, minimum_struct_size = 48 },
     { name = "thread", abi = 1, minimum_struct_size = 64 },
     { name = "time", abi = 1, minimum_struct_size = 16 },

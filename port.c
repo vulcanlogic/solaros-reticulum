@@ -5,10 +5,34 @@
 #include <stdarg.h>
 #include <string.h>
 
+#include "solar_os_native_client.h"
+#include "solar_os_native_support.h"
+
 #define SOLAR_OS_PRIVATE_CXX_RUNTIME_ONLY
 #include <espdl/port.c>
 
 static const solar_os_reticulum_port_v1_t *platform;
+static const solar_os_native_contacts_api_v1_t *contacts;
+static const solar_os_native_credentials_api_v1_t *credentials;
+static const solar_os_native_fs_api_v1_t *files;
+static const solar_os_native_identity_api_v1_t *identity;
+static const solar_os_native_log_api_v1_t *logging;
+
+int solar_os_reticulum_services_bind(solar_os_native_lookup_fn lookup)
+{
+    contacts = solar_os_native_contacts_get(lookup,
+        SOLAR_OS_NATIVE_THROUGH(solar_os_native_contacts_api_v1_t, flush));
+    credentials = solar_os_native_credentials_get(lookup,
+        SOLAR_OS_NATIVE_THROUGH(solar_os_native_credentials_api_v1_t, wipe));
+    files = solar_os_native_fs_get(lookup,
+        SOLAR_OS_NATIVE_THROUGH(solar_os_native_fs_api_v1_t, replace));
+    identity = solar_os_native_identity_get(lookup,
+        SOLAR_OS_NATIVE_THROUGH(solar_os_native_identity_api_v1_t, get));
+    logging = solar_os_native_log_get(lookup,
+        SOLAR_OS_NATIVE_THROUGH(solar_os_native_log_api_v1_t, vwrite));
+    return contacts && credentials && files && identity && logging ?
+        SOLAR_OS_NATIVE_OK : SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
+}
 
 #undef isprint
 #undef isxdigit
@@ -61,9 +85,119 @@ esp_err_t solar_os_log_write(solar_os_log_level_t level, const char *tag, const 
 {
     va_list args;
     va_start(args, format);
-    esp_err_t result = platform->log(level, tag, format, args);
+    const int result = logging->vwrite(level, tag, format, args);
     va_end(args);
-    return result;
+    return solar_os_native_callback_result(result);
+}
+
+esp_err_t solar_os_contacts_find_endpoint(solar_os_messaging_provider_id_t provider,
+    const uint8_t *address, size_t length, solar_os_endpoint_t *endpoint)
+{
+    solar_os_messaging_address_t key = {0};
+    if (!address || !length || length > sizeof(key.bytes)) return ESP_ERR_INVALID_ARG;
+    memcpy(key.bytes, address, length);
+    key.length = length;
+    return solar_os_native_callback_result(contacts->endpoint_find(provider, &key, endpoint));
+}
+
+esp_err_t solar_os_contacts_get(solar_os_contact_id_t id, solar_os_contact_t *contact)
+{
+    return solar_os_native_callback_result(contacts->get(id, contact));
+}
+
+esp_err_t solar_os_contacts_flush(void)
+{
+    return solar_os_native_callback_result(contacts->flush());
+}
+
+static esp_err_t apply_discovery(solar_os_messaging_provider_id_t provider,
+    const uint8_t *address, size_t length, const char *name, uint32_t capabilities,
+    uint64_t last_seen_ms, const void *metadata, size_t metadata_length,
+    solar_os_contact_id_t *contact, solar_os_endpoint_id_t *endpoint, bool batch)
+{
+    solar_os_contact_discovery_v1_t discovery = {
+        .provider = provider, .display_name = name, .capabilities = capabilities,
+        .last_seen_ms = last_seen_ms, .provider_metadata = metadata,
+        .provider_metadata_len = metadata_length,
+    };
+    if (!address || !length || length > sizeof(discovery.address.bytes)) return ESP_ERR_INVALID_ARG;
+    memcpy(discovery.address.bytes, address, length);
+    discovery.address.length = length;
+    return solar_os_native_callback_result(contacts->upsert_discovered(&discovery, batch,
+        contact, endpoint));
+}
+
+esp_err_t solar_os_contacts_import_discovered(solar_os_messaging_provider_id_t provider,
+    const uint8_t *address, size_t length, const char *name, uint32_t capabilities,
+    uint64_t last_seen_ms, const void *metadata, size_t metadata_length,
+    solar_os_contact_id_t *contact, solar_os_endpoint_id_t *endpoint)
+{
+    return apply_discovery(provider, address, length, name, capabilities,
+        last_seen_ms, metadata, metadata_length, contact, endpoint, true);
+}
+
+esp_err_t solar_os_contacts_upsert_discovered(solar_os_messaging_provider_id_t provider,
+    const uint8_t *address, size_t length, const char *name, uint32_t capabilities,
+    uint64_t last_seen_ms, const void *metadata, size_t metadata_length,
+    solar_os_contact_id_t *contact, solar_os_endpoint_id_t *endpoint)
+{
+    return apply_discovery(provider, address, length, name, capabilities,
+        last_seen_ms, metadata, metadata_length, contact, endpoint, false);
+}
+
+esp_err_t solar_os_credentials_init(void)
+{
+    solar_os_credentials_status_t status;
+    return solar_os_native_callback_result(credentials->status(&status));
+}
+
+esp_err_t solar_os_credentials_find(solar_os_messaging_provider_id_t provider,
+    solar_os_credential_kind_t kind, const char *label, solar_os_credential_info_t *record)
+{
+    return solar_os_native_callback_result(credentials->find(provider, kind, label, record));
+}
+
+esp_err_t solar_os_credentials_put(solar_os_messaging_provider_id_t provider,
+    solar_os_credential_kind_t kind, const char *label, const void *secret,
+    size_t size, bool replace, solar_os_credential_id_t *id)
+{
+    return solar_os_native_callback_result(credentials->put(provider, kind, label,
+        secret, size, replace, id));
+}
+
+esp_err_t solar_os_credentials_read_secret(solar_os_credential_id_t id,
+    void *secret, size_t capacity, size_t *size)
+{
+    return solar_os_native_callback_result(credentials->read_secret(id, secret, capacity, size));
+}
+
+void solar_os_credentials_wipe(void *buffer, size_t size)
+{
+    credentials->wipe(buffer, size);
+}
+
+void solar_os_identity_get_hostname(char *buffer, size_t capacity)
+{
+    if (!buffer || !capacity) return;
+    solar_os_identity_v1_t device;
+    buffer[0] = '\0';
+    if (identity->get(&device) == SOLAR_OS_NATIVE_OK) strlcpy(buffer, device.hostname, capacity);
+}
+
+esp_err_t solar_os_storage_default_path(const char *relative, char *out, size_t capacity)
+{
+    return solar_os_native_callback_result(files->default_path(relative, out, capacity));
+}
+
+esp_err_t solar_os_storage_mkdir(const char *path)
+{
+    return solar_os_native_callback_result(files->mkdir(path, false, false));
+}
+
+esp_err_t solar_os_storage_replace_file(const char *staged, const char *active, const char *backup)
+{
+    const solar_os_native_fs_replacement_v1_t replacement = {staged, active, backup};
+    return solar_os_native_callback_result(files->replace(&replacement, 1));
 }
 
 void *solar_os_memory_calloc(size_t count, size_t size, solar_os_memory_class_t placement, const char *tag)
