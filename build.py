@@ -16,7 +16,7 @@ ENGINE = HERE / "engine"
 VENDOR = HERE / "vendor" / "microreticulum"
 
 
-def build(root, sdk, output):
+def build(root, sdk, output, module_id):
     from fix_frames import fix
     from verify import remove_noop_relocations, verify
 
@@ -45,6 +45,7 @@ def build(root, sdk, output):
         obj = output / f"{index}-{source.stem}.o"
         args[args.index("-o") + 1] = str(obj)
         args.extend(["-fPIC", "-fvisibility=hidden", "-DSOLAR_OS_RETICULUM_EXTERNAL=1",
+                     f'-DSOLAR_OS_RETICULUM_LIBRARY_ID="{module_id}"',
                      "-DUSTORE_USE_UNIVERSALFS=1", "-DRNS_USE_FS=1", "-DRNS_LOG_LEVEL=4",
                      "-DRNS_PERSIST_PATHS=0", "-DRNS_PERSIST_KNOWN_DESTINATIONS=0",
                      "-DRNS_PERSIST_HASHLIST=0", "-DRNS_RESOURCE_MAX_TRANSFER_SIZE=131072",
@@ -54,7 +55,7 @@ def build(root, sdk, output):
         subprocess.run(args, cwd=entry["directory"], check=True)
         return obj
 
-    sources = [HERE / "library.cpp", HERE / "port.c"]
+    sources = [HERE / "library.cpp", HERE / "port.c", ENGINE / "reticulum_command.cpp"]
     sources.extend(sorted((VENDOR / "microReticulum").rglob("*.cpp")))
     sources.extend(sorted((VENDOR / "microReticulum").rglob("*.c")))
     sources.extend(root / "src/vendor/meshcore/ed25519" / name for name in (
@@ -87,7 +88,7 @@ def build(root, sdk, output):
     run("objcopy", "--keep-global-symbol=app_main", combined, local)
     run("g++", "-nostartfiles", "-nostdlib", "-shared", "-Wl,-Bsymbolic",
         "-Wl,-T," + str(runtime / "layout.ld"), "-Wl,-e,app_main", local, "-o", debug)
-    artifact = output / "reticulum.library.elf"
+    artifact = output / f"{module_id}.library.elf"
     shutil.copyfile(debug, artifact)
     remove_noop_relocations(artifact)
     fix(artifact)
@@ -106,6 +107,7 @@ if __name__ == "__main__":
                         help="matching SolarOS checkout (default: ../solar_os)")
     parser.add_argument("--sdk-build-dir", type=Path, help="reuse a matching SDK compile database")
     parser.add_argument("--output", type=Path, default=HERE / "build")
+    parser.add_argument("--module-id", choices=("reticulum", "messaging-reticulum"), default="reticulum")
     options = parser.parse_args()
     root = options.firmware_project.resolve()
     if not (root / "scripts" / "build_sdk.py").is_file() or not (root / "modules" / "espdl" / "verify.py").is_file():
@@ -114,4 +116,4 @@ if __name__ == "__main__":
     from build_sdk import prepare
 
     sdk = options.sdk_build_dir.resolve() if options.sdk_build_dir else prepare(root, options.environment, "reticulum")
-    build(root, sdk, options.output.resolve())
+    build(root, sdk, options.output.resolve(), options.module_id)

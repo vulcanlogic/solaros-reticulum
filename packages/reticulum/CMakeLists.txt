@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(solaros_reticulum_command NONE)
+set(RETICULUM_TARGET elf)
+set(RETICULUM_ID reticulum)
+set(RETICULUM_TYPE app)
+set(RETICULUM_SOURCE command.c)
+include(../../cmake/ReticulumEntry.cmake)

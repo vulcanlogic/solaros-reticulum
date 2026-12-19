@@ -5,7 +5,9 @@
 #include "solar_os_native_library_abi.h"
 #include "solar_os_reticulum.h"
 
+#ifndef SOLAR_OS_RETICULUM_LIBRARY_ID
 #define SOLAR_OS_RETICULUM_LIBRARY_ID "reticulum"
+#endif
 #define SOLAR_OS_RETICULUM_LIBRARY_ABI 1U
 
 typedef struct {

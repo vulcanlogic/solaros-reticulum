@@ -1,4 +1,7 @@
 #include "library.h"
+#include "reticulum_control.h"
+#include "solar_os_native_message_provider_abi.h"
+#include "solar_os_native_support.h"
 
 extern "C" int solar_os_reticulum_port_bind(const solar_os_reticulum_port_v1_t *port);
 extern "C" int solar_os_espdl_port_bind(const solar_os_native_library_host_api_v1_t *host);
@@ -132,6 +135,56 @@ const solar_os_reticulum_library_v1_t api = {
     .lxmf_settings_set = error_call<solar_os_lxmf_settings_set, esp_err_t>,
 };
 
+int command(const reticulum_console_t *console, int argc, char **argv)
+{
+    if (!initialized) return SOLAR_OS_NATIVE_ERROR_INVALID_STATE;
+    if (!console || !console->write || argc < 1 || !argv) return SOLAR_OS_NATIVE_ERROR_INVALID_ARGUMENT;
+    ExceptionScope scope;
+    try {
+        solar_os_reticulum_command(console, argc, argv);
+        return SOLAR_OS_NATIVE_OK;
+    } catch (...) {
+        return SOLAR_OS_NATIVE_ERROR_FAILED;
+    }
+}
+
+int start_worker(const char *host, uint16_t port, const char *radio, const char *profile)
+{
+    if (!initialized) return SOLAR_OS_NATIVE_ERROR_INVALID_STATE;
+    const solar_os_reticulum_config_t config = {.host = host, .port = port, .radio = radio, .profile = profile};
+    return solar_os_native_result_value(start(&config));
+}
+
+int stop_worker()
+{
+    return solar_os_native_result_value(error_call<solar_os_reticulum_stop, esp_err_t>());
+}
+
+int discover(solar_os_native_handle_t)
+{
+    if (!initialized) return SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
+    return solar_os_native_result_value(error_call<solar_os_lxmf_init, esp_err_t>());
+}
+
+const reticulum_control_v1_t control = {
+    .abi_version = SOLAR_OS_RETICULUM_CONTROL_ABI, .struct_size = sizeof(control),
+    .command = command, .start = start_worker,
+    .step = void_call<solar_os_reticulum_loop_once>, .stop = stop_worker,
+    .start_error = void_call<solar_os_reticulum_start_error>,
+};
+
+const solar_os_native_message_provider_discovery_v1_t discovery = {
+    SOLAR_OS_NATIVE_MESSAGE_PROVIDER_DISCOVERY_ABI, sizeof(discovery), discover,
+};
+
+int select_api(uint32_t version, uint32_t size, const void **table)
+{
+    if (version == discovery.abi_version && size <= sizeof(discovery)) *table = &discovery;
+    else if (version == control.abi_version && size <= sizeof(control)) *table = &control;
+    else return SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
+    return SOLAR_OS_NATIVE_OK;
+}
+
 } // namespace
 
 extern "C" int app_main(int, char **)
@@ -140,10 +193,11 @@ extern "C" int app_main(int, char **)
     if (solar_os_espdl_port_bind(host) != SOLAR_OS_NATIVE_OK) {
         return SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
     }
-    const solar_os_native_library_descriptor_v1_t descriptor = {
-        SOLAR_OS_NATIVE_LIBRARY_LIFECYCLE_ABI, sizeof(descriptor),
-        SOLAR_OS_RETICULUM_LIBRARY_ID, "Reticulum and LXMF provider",
-        reinterpret_cast<const solar_os_native_library_api_header_v1_t *>(&api), shutdown,
+    const solar_os_native_library_versioned_descriptor_v1_t descriptor = {
+        {SOLAR_OS_NATIVE_LIBRARY_LIFECYCLE_ABI, sizeof(descriptor),
+         SOLAR_OS_RETICULUM_LIBRARY_ID, "Reticulum and LXMF provider",
+         reinterpret_cast<const solar_os_native_library_api_header_v1_t *>(&api), shutdown},
+        select_api,
     };
-    return host->register_library(&descriptor);
+    return host->register_library(&descriptor.base);
 }

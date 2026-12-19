@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(solaros_reticulum_worker NONE)
+set(RETICULUM_TARGET typed_elf)
+set(RETICULUM_ID reticulum-worker)
+set(RETICULUM_TYPE job)
+set(RETICULUM_SOURCE worker.c)
+include(../../cmake/ReticulumEntry.cmake)

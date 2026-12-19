@@ -1,0 +1,13 @@
+schema_version = 2
+type = "job"
+id = "reticulum-worker"
+name = "Reticulum worker"
+version = "0.5.1"
+description = "Reticulum background transport worker with the scheduler name reticulum."
+target = "esp32s3"
+native_abi = 1
+lifecycle_abi = 1
+minimum_host_api_size = 24
+required_capabilities = ["psram", "sd", "wifi"]
+artifact = "reticulum-worker.job.elf"
+dependencies = [{ id = "messaging-reticulum", version = "0.5.1" }]
