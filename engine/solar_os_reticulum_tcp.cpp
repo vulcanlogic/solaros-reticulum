@@ -1,15 +1,9 @@
 #include "solar_os_reticulum_tcp.h"
 
-#include <errno.h>
-#include <fcntl.h>
-#include <stdio.h>
-#include <string.h>
-
 #include <memory>
 
-#include "lwip/netdb.h"
-#include "lwip/sockets.h"
 #include "esp_timer.h"
+#include "solar_os_native_client.h"
 
 extern "C" {
 #include "solar_os_memory.h"
@@ -49,11 +43,20 @@ ReticulumTcpInterface::ReticulumTcpInterface(const char *host, uint16_t port)
 
 ReticulumTcpInterface::~ReticulumTcpInterface()
 {
-    close_socket();
+    stop();
 }
 
 bool ReticulumTcpInterface::start()
 {
+    if (context_) return true;
+    const auto *host = solar_os_native_library_host_v1();
+    net_ = solar_os_native_net_get(host->get_service,
+        SOLAR_OS_NATIVE_THROUGH(solar_os_native_net_api_v1_t, tcp_poll));
+    if (!net_ || !(net_->capabilities & SOLAR_OS_NATIVE_NET_CHANNELS) ||
+        !net_->tcp_begin || !net_->tcp_poll ||
+        net_->create("reticulum", &context_) != SOLAR_OS_NATIVE_OK) {
+        return false;
+    }
     running_ = true;
     retry_delay_ms_ = kRetryMinMs;
     next_attempt_ms_ = now_ms();
@@ -63,14 +66,18 @@ bool ReticulumTcpInterface::start()
 void ReticulumTcpInterface::stop()
 {
     running_ = false;
-    close_socket();
+    close_channel();
+    if (context_) {
+        (void)net_->close(context_);
+        context_ = 0;
+    }
 }
 
-void ReticulumTcpInterface::close_socket()
+void ReticulumTcpInterface::close_channel()
 {
-    if (socket_ >= 0) {
-        ::close(socket_);
-        socket_ = -1;
+    if (channel_) {
+        (void)net_->channel_close(context_, channel_);
+        channel_ = 0;
     }
     state_ = State::Idle;
     _online = false;
@@ -80,58 +87,23 @@ void ReticulumTcpInterface::close_socket()
 
 void ReticulumTcpInterface::begin_connect()
 {
-    struct addrinfo hints = {};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    struct addrinfo *result = nullptr;
-    char service[8];
-    snprintf(service, sizeof(service), "%u", static_cast<unsigned>(port_));
-    if (getaddrinfo(host_.c_str(), service, &hints, &result) != 0 ||
-        result == nullptr) {
-        return;
-    }
-    const int fd = ::socket(result->ai_family, SOCK_STREAM, IPPROTO_IP);
-    if (fd < 0) {
-        freeaddrinfo(result);
-        return;
-    }
-    const int flags = fcntl(fd, F_GETFL, 0);
-    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-    const int enabled = 1;
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof(enabled));
-    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &enabled, sizeof(enabled));
-
-    const int rc = ::connect(fd, result->ai_addr, result->ai_addrlen);
-    freeaddrinfo(result);
-    if (rc != 0 && errno != EINPROGRESS) {
-        ::close(fd);
-        return;
-    }
-    socket_ = fd;
+    constexpr uint32_t flags = SOLAR_OS_NATIVE_NET_TCP_NO_DELAY | SOLAR_OS_NATIVE_NET_TCP_KEEPALIVE;
+    if (net_->tcp_begin(context_, host_.c_str(), port_, flags, &channel_) != SOLAR_OS_NATIVE_OK) return;
     state_ = State::Connecting;
     connect_started_ms_ = now_ms();
 }
 
 void ReticulumTcpInterface::finish_connect()
 {
-    fd_set writable;
-    FD_ZERO(&writable);
-    FD_SET(socket_, &writable);
-    struct timeval zero = {0, 0};
-    if (select(socket_ + 1, nullptr, &writable, nullptr, &zero) > 0) {
-        int error = 0;
-        socklen_t length = sizeof(error);
-        getsockopt(socket_, SOL_SOCKET, SO_ERROR, &error, &length);
-        if (error == 0) {
-            state_ = State::Connected;
-            _online = true;
-            connects_++;
-            retry_delay_ms_ = kRetryMinMs;
-            return;
-        }
-        close_socket();
-    } else if (now_ms() - connect_started_ms_ > kConnectTimeoutMs) {
-        close_socket();
+    bool connected;
+    const int result = net_->tcp_poll(context_, channel_, &connected);
+    if (result != SOLAR_OS_NATIVE_OK || (!connected && now_ms() - connect_started_ms_ > kConnectTimeoutMs)) {
+        close_channel();
+    } else if (connected) {
+        state_ = State::Connected;
+        _online = true;
+        connects_++;
+        retry_delay_ms_ = kRetryMinMs;
     }
 }
 
@@ -152,16 +124,18 @@ void ReticulumTcpInterface::read_available()
 {
     uint8_t chunk[256];
     for (int budget = 0; budget < 8 && state_ == State::Connected; budget++) {
-        const int received = ::recv(socket_, chunk, sizeof(chunk), 0);
-        if (received > 0) {
+        solar_os_native_net_receive_v1_t received;
+        const int result = net_->receive(context_, channel_, SOLAR_OS_NATIVE_NET_TCP,
+            chunk, sizeof(chunk), 0, &received);
+        if (result != SOLAR_OS_NATIVE_OK || (received.flags & SOLAR_OS_NATIVE_NET_CLOSED)) {
+            close_channel();
+            return;
+        }
+        if (received.bytes) {
             solar_os_reticulum_hdlc_decoder_feed(
-                &decoder_, chunk, static_cast<size_t>(received),
+                &decoder_, chunk, received.bytes,
                 &ReticulumTcpInterface::on_frame, this);
             continue;
-        }
-        if (received == 0 ||
-            (errno != EWOULDBLOCK && errno != EAGAIN && errno != EINTR)) {
-            close_socket();
         }
         return;
     }
@@ -221,23 +195,9 @@ bool ReticulumTcpInterface::send_outgoing(const RNS::Bytes &data)
     }
     const size_t length = solar_os_reticulum_hdlc_encode(
         data.data(), data.size(), wire.get(), capacity);
-    size_t sent = 0U;
-    while (sent < length) {
-        const int written = ::send(socket_, wire.get() + sent, length - sent, 0);
-        if (written > 0) {
-            sent += static_cast<size_t>(written);
-            continue;
-        }
-        if (written < 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) {
-            fd_set writable;
-            FD_ZERO(&writable);
-            FD_SET(socket_, &writable);
-            struct timeval wait = {0, kSendWaitMs * 1000};
-            if (select(socket_ + 1, nullptr, &writable, nullptr, &wait) > 0) {
-                continue;
-            }
-        }
-        close_socket();
+    if (net_->send(context_, channel_, SOLAR_OS_NATIVE_NET_TCP,
+        nullptr, 0, wire.get(), length, false, kSendWaitMs) != SOLAR_OS_NATIVE_OK) {
+        close_channel();
         return false;
     }
     InterfaceImpl::handle_outgoing(data);

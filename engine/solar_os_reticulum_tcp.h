@@ -6,6 +6,7 @@
 
 #include <microReticulum/Interface.h>
 
+#include "solar_os_native_net_abi.h"
 #include "solar_os_reticulum_hdlc.h"
 
 namespace solar_os {
@@ -30,14 +31,16 @@ private:
 
     void begin_connect();
     void finish_connect();
-    void close_socket();
+    void close_channel();
     void schedule_retry();
     void read_available();
     static void on_frame(const uint8_t *frame, size_t length, void *context);
 
     std::string host_;
     uint16_t port_;
-    int socket_ = -1;
+    const solar_os_native_net_api_v1_t *net_ = nullptr;
+    solar_os_native_handle_t context_ = 0;
+    uint32_t channel_ = 0;
     State state_ = State::Idle;
     bool running_ = false;
     uint32_t retry_delay_ms_ = 0;

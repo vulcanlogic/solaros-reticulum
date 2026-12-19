@@ -692,7 +692,10 @@ esp_err_t solar_os_reticulum_start(const solar_os_reticulum_config_t *config)
             tcp_interface = tcp_impl;
             tcp_interface.mode(RNS::Type::Interface::MODE_FULL);
             RNS::Transport::register_interface(tcp_interface);
-            tcp_interface.start();
+            if (!tcp_interface.start()) {
+                set_start_error("cannot open a SolarOS TCP session");
+                error = ESP_ERR_INVALID_STATE;
+            }
         }
 #if SOLAR_OS_PACKAGE_SERVICE_LXMF
         (void)solar_os::lxmf::attach(identity);

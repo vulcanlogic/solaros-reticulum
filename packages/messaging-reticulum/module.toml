@@ -17,5 +17,6 @@ required_services = [
     { name = "thread", abi = 1, minimum_struct_size = 64 },
     { name = "time", abi = 1, minimum_struct_size = 16 },
     { name = "libc", abi = 1, minimum_struct_size = 52 },
+    { name = "net", abi = 1, minimum_struct_size = 84 },
 ]
 artifact = "messaging-reticulum.library.elf"
