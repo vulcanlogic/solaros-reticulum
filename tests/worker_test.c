@@ -1,9 +1,16 @@
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "reticulum_control.h"
 #include "reticulum_rrcp.h"
@@ -72,11 +79,19 @@ static int rrcp_status(char *buffer, size_t capacity)
     return SOLAR_OS_NATIVE_OK;
 }
 
+static char rrcp_ctl_verbs[8][32];
+static unsigned rrcp_ctl_calls_seen;
+
 static int rrcp_ctl(const char *line)
 {
-    (void)line;
+    if (rrcp_ctl_calls_seen < 8) {
+        strncpy(rrcp_ctl_verbs[rrcp_ctl_calls_seen], line, sizeof(rrcp_ctl_verbs[0]) - 1);
+        ++rrcp_ctl_calls_seen;
+    }
     return SOLAR_OS_NATIVE_OK;
 }
+
+extern const solar_os_native_fs_api_v1_t *reticulum_fs(void);
 
 static const reticulum_rrcp_v1_t rrcp_table = {
     .abi_version = SOLAR_OS_RETICULUM_RRCP_ABI, .struct_size = sizeof(rrcp_table),
@@ -206,6 +221,7 @@ static const void *lookup(const char *name, uint32_t abi, uint32_t size)
     static const solar_os_native_jobs_api_v1_t jobs =
         {.abi_version = 1, .struct_size = sizeof(jobs), .find = find_job, .note_resource = note_resource};
     assert(abi == 1);
+    if (!strcmp(name, SOLAR_OS_NATIVE_FS_SERVICE) && size >= 8U) return reticulum_fs();
     if (!strcmp(name, SOLAR_OS_NATIVE_LIBRARY_SERVICE) && size <= sizeof(libraries)) return &libraries;
     if (!strcmp(name, SOLAR_OS_NATIVE_THREAD_SERVICE) && size <= sizeof(threads)) return &threads;
     if (!strcmp(name, SOLAR_OS_NATIVE_TIME_SERVICE) && size <= sizeof(time)) return &time;
@@ -282,4 +298,52 @@ int main(void)
     assert(rrcp_starts == 2 && rrcp_release == 2 && resources == 6);
     job.stop();
     rrcp_fail_start = false;
+    /* The ctl file is consumed (each line reaches the engine, then the
+     * file is truncated) and the status snapshot lands beside it, both
+     * under the sandboxed fs service. */
+    char sandbox[] = "/tmp/worker-rrcp-fs.XXXXXX";
+    assert(mkdtemp(sandbox));
+    setenv("SOLAR_FS_STUB_ROOT", sandbox, 1);
+    char ctl_path[512], status_path[512], spool_path[512];
+    snprintf(ctl_path, sizeof(ctl_path), "%s/sys/rrcp/ctl", sandbox);
+    snprintf(status_path, sizeof(status_path), "%s/sys/rrcp/status", sandbox);
+    snprintf(spool_path, sizeof(spool_path), "%s/spool", sandbox);
+    assert(mkdir(spool_path, 0755) == 0 || errno == EEXIST);
+    char sys_dir[512];
+    snprintf(sys_dir, sizeof(sys_dir), "%s/sys", sandbox);
+    assert(mkdir(sys_dir, 0755) == 0 || errno == EEXIST);
+    snprintf(sys_dir, sizeof(sys_dir), "%s/sys/rrcp", sandbox);
+    assert(mkdir(sys_dir, 0755) == 0 || errno == EEXIST);
+    FILE *ctl = fopen(ctl_path, "wb");
+    assert(ctl);
+    fputs("kick\nsync notes\n", ctl);
+    fclose(ctl);
+    rrcp_ctl_calls_seen = 0;
+    memset(rrcp_ctl_verbs, 0, sizeof(rrcp_ctl_verbs));
+
+    char *media[] = {"reticulum", "example", "1234", "--share", "notes",
+        "--share-dir", "/notes", "--spool", spool_path};
+    expected_host = media[1];
+    expected_port = 1234;
+    expected_radio = "";
+    expected_profile = "";
+    assert(job.start(9, media) == SOLAR_OS_NATIVE_OK && leased);
+    time_api_sleep(300);
+    assert(rrcp_ctl_verbs[0][0] && !strcmp(rrcp_ctl_verbs[0], "kick"));
+    assert(rrcp_ctl_verbs[1][0] && !strcmp(rrcp_ctl_verbs[1], "sync notes"));
+    ctl = fopen(ctl_path, "rb");
+    assert(ctl);
+    char tail[16] = {0};
+    size_t tail_size = fread(tail, 1, sizeof(tail) - 1, ctl);
+    fclose(ctl);
+    assert(tail_size == 0);
+    FILE *status = fopen(status_path, "rb");
+    assert(status);
+    char snapshot[256] = {0};
+    size_t snapshot_size = fread(snapshot, 1, sizeof(snapshot) - 1, status);
+    fclose(status);
+    assert(snapshot_size > 0 && strstr(snapshot, "tx_count=0") != NULL);
+    job.stop();
+    unsetenv("SOLAR_FS_STUB_ROOT");
+
 }
