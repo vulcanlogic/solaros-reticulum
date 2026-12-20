@@ -50,13 +50,15 @@ mkdir -p ~/notes-laptop rns-laptop
 cat > rns-laptop/config <<'EOF'
 [reticulum]
 enable_transport = False
-share_instance = Yes
+share_instance = No
 
-[[Loop Server]]
-  type = TCPServerInterface
-  interface_enabled = True
-  listen_ip = 0.0.0.0
-  listen_port = 4242
+[interfaces]
+
+  [[Loop Server]]
+    type = TCPServerInterface
+    interface_enabled = True
+    listen_ip = 0.0.0.0
+    listen_port = 4242
 EOF
 ```
 
@@ -86,9 +88,11 @@ Identity: <32 hex chars>
 Back on the laptop, mint `write` and `read` grants for that hash on the share's Dacar object (`rrcp:sync:notes`), exported as hex tokens:
 
 ```sh
-dacar grant <device-identity-hash> write rrcp:sync:notes --no-apply -o write.grant
-dacar grant <device-identity-hash> read  rrcp:sync:notes --no-apply -o read.grant
+dacar grant <device-identity-hash> write rrcp:sync:notes --no-apply > write.grant
+dacar grant <device-identity-hash> read  rrcp:sync:notes --no-apply > read.grant
 ```
+
+The grants print as hex on stdout — directly usable as provisioning tokens.
 
 Also extract the owner's full RNS public key (128 hex chars) — the device pins it to verify grants offline:
 
