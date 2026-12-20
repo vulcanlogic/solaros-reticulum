@@ -18,7 +18,7 @@ RNS_OBJS := $(patsubst $(RNS)/%.cpp,$(BUILD_DIR)/rns/%.o,$(filter %.cpp,$(RNS_SR
 HOST_CRYPTO_OBJS := $(addprefix $(BUILD_DIR)/crypto/,md.o sha256.o sha512.o aes.o platform_util.o constant_time.o)
 CURVE_OBJS := $(addprefix $(BUILD_DIR)/ed25519/,fe.o ge.o keypair.o sc.o sha512.o sign.o verify.o)
 
-TESTS := reticulum_hdlc_test reticulum_lora_frame_test lxmf_format_test lxmf_stamp_test rrcp_fs_test rrcp_sync_test rrcp_sneakernet_test rrcp_command_test worker_test
+TESTS := reticulum_hdlc_test reticulum_lora_frame_test lxmf_format_test lxmf_stamp_test rrcp_fs_test rrcp_sync_test rrcp-sneakernet-test rrcp-grant-test rrcp_command_test worker_test
 ifneq ($(wildcard $(MBEDTLS)/library/sha256.c),)
 TESTS += lxmf_sync_test
 endif
@@ -127,6 +127,14 @@ $(BUILD_DIR)/rrcp_sync_test: rrcp_sync_test.cpp $(RRCP_LIB_OBJS) $(DACAR_LIB_OBJ
 	mkdir -p "$(@D)"
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=gnu++17 -w $(RRCP_TEST_DEFS) $(RRCP_TEST_INC) \
 		$^ -o $@
+
+$(BUILD_DIR)/rrcp-grant-test: rrcp_grant_test.cpp $(RRCP_LIB_OBJS) $(DACAR_LIB_OBJS) \
+		$(BUILD_DIR)/rrcp-fs-seam.o $(RNSYNC_OBJS) \
+		$(RRCPCURVE_OBJS) $(BUILD_DIR)/rrcp-curve/x25519.o $(BUILD_DIR)/solar_test_platform.o | \
+		$(BUILD_DIR) $(BUILD_DIR)/fake-include/sdkconfig.h
+	mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=gnu++17 -w $(RRCP_TEST_DEFS) $(RRCP_TEST_INC) \
+		$< $(filter-out $<,$^) -o $@
 
 $(BUILD_DIR)/rrcp-sneakernet-test: rrcp_sneakernet_test.cpp $(RRCP_LIB_OBJS) $(DACAR_LIB_OBJS) \
 		$(BUILD_DIR)/rrcp-fs-seam.o $(RNSYNC_OBJS) \

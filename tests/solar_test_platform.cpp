@@ -6,6 +6,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(__APPLE__)
+#include <CommonCrypto/CommonCryptor.h>
+#else
+#include <openssl/evp.h>
+#endif
+
 #include <Rrcp/Sha256.h>
 
 #include "solar_os_native_client.h"
@@ -154,6 +160,33 @@ const solar_os_native_crypto_api_v1_t *reticulum_crypto(void)
             const Rrcp::Bytes result = sha256(static_cast<const uint8_t *>(bytes), size);
             memcpy(digest, result.data(), result.size());
             return SOLAR_OS_NATIVE_OK;
+        };
+        api.aes_cbc = [](bool encrypt, const uint8_t *key, size_t key_size,
+            const uint8_t iv[16], const uint8_t *in, size_t length, uint8_t *out) -> int {
+            (void)key_size;
+#if defined(__APPLE__)
+            size_t moved = 0;
+            /* Raw CBC, no padding: the µRNS seam enforces block-aligned
+             * lengths and sized the output for exactly *length*. */
+            const CCCryptorStatus status = CCCrypt(
+                encrypt ? kCCEncrypt : kCCDecrypt, kCCAlgorithmAES, 0,
+                key, kCCKeySizeAES256, iv, in, length, out, length, &moved);
+            return status == kCCSuccess ? SOLAR_OS_NATIVE_OK : SOLAR_OS_NATIVE_ERROR_FAILED;
+#else
+            EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+            if (!ctx) return SOLAR_OS_NATIVE_ERROR_FAILED;
+            const EVP_CIPHER *cipher = EVP_aes_256_cbc();
+            int ok = EVP_CipherInit_ex(ctx, cipher, nullptr, key, iv, encrypt ? 1 : 0);
+                        /* Raw CBC, no padding — same contract as the Apple branch. */
+            ok = ok == 1 && EVP_CIPHER_CTX_set_padding(ctx, 0) == 1;
+            int out_size = 0;
+            ok = ok == 1 && EVP_CipherUpdate(ctx, out, &out_size, in, static_cast<int>(length)) == 1;
+            int final_size = 0;
+            ok = ok == 1 &&
+                EVP_CipherFinal_ex(ctx, out + out_size, &final_size) == 1;
+            EVP_CIPHER_CTX_free(ctx);
+            return ok == 1 ? SOLAR_OS_NATIVE_OK : SOLAR_OS_NATIVE_ERROR_FAILED;
+#endif
         };
         api.hmac_open = [](uint32_t type, const void *key, size_t key_size,
             solar_os_native_handle_t *handle) -> int {

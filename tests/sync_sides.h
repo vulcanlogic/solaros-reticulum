@@ -43,6 +43,7 @@ struct Side {
     std::string root;
     std::string share_root;
     std::string identity_hex;
+    RNS::Identity identity;
     std::map<std::string, Rrcp::ShareMount> mounts;
     std::unique_ptr<Rrcp::Spool> spool;
     std::unique_ptr<Rrcp::SyncIndex> index;
@@ -57,8 +58,9 @@ Side make_side(const std::string &base, const std::string &node)
     Side side;
     side.root = base + "/spool";
     side.share_root = base + "/share";
-    RNS::Identity identity;
-    side.identity_hex = Rrcp::bytesToHex(Rrcp::bytesFromRns(identity.hash()));
+    RNS::Identity side_identity;
+    side.identity = side_identity;
+    side.identity_hex = Rrcp::bytesToHex(Rrcp::bytesFromRns(side_identity.hash()));
     files().mkdirs(side.root);
     files().mkdirs(side.share_root);
     side.spool = std::make_unique<Rrcp::Spool>(&files(), side.root);
