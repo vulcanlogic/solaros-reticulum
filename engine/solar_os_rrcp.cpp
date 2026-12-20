@@ -1,0 +1,328 @@
+/* RRCP engine over the Reticulum library's Reticulum stack.
+ *
+ * Mounts one Rrcp::Node (spool + dispatcher + sync engine + RNS transport)
+ * on the module's Reticulum instance and node identity. All entry points
+ * serialize on one mutex: the worker task calls step(), and the shell
+ * command surface (P3) calls status() and ctl() from its own task, so
+ * both touch the same spool and transport state.
+ *
+ * see include/reticulum_rrcp.h for the ABI contract. Failures inside the
+ * vendored engine throw Rrcp::Error; they are converted here, never
+ * thrown across the library ABI.
+ */
+
+#include "solar_os_rrcp.h"
+
+#include "solar_os_reticulum_internal.h"
+
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include <Rrcp/Handlers.h>
+#include <Rrcp/Node.h>
+
+#include "solar_os_log.h"
+
+namespace {
+
+constexpr const char *TAG = "rrcp";
+
+pthread_mutex_t engine_lock = PTHREAD_MUTEX_INITIALIZER;
+std::unique_ptr<Rrcp::Node> engine;
+
+/* The share state the node mounted, and the minter used for
+ * ctl-triggered envelopes (sync <share>). Node owns its own minter for
+ * the jobs it creates; this one shares the same config data, so minted
+ * grants match. */
+std::string share_name;
+std::string peer_hash;
+std::string max_grade;
+std::unique_ptr<Rrcp::CapMinter> ctl_minter;
+
+std::vector<std::string> split_lines(const char *text)
+{
+    std::vector<std::string> values;
+    if (!text) return values;
+    std::string line;
+    for (const char *cursor = text;; ++cursor) {
+        if (*cursor == '\n' || *cursor == '\0') {
+            if (!line.empty()) values.push_back(line);
+            line.clear();
+            if (*cursor == '\0') break;
+        } else if (*cursor != '\r') {
+            line.push_back(*cursor);
+        }
+    }
+    return values;
+}
+
+Rrcp::Bytes parse_hex_field(const char *text, const char *name)
+{
+    Rrcp::Bytes parsed;
+    if (!Rrcp::hexToBytes(text ? text : "", parsed) || parsed.empty()) {
+        throw Rrcp::Error(std::string(name) + " must be even-length hex");
+    }
+    return parsed;
+}
+
+/* Build the share minter from the same config the node mounts. Mint mode
+ * holds the owner Ed25519 seed; provision mode replays the provisioned
+ * tokens for the share's relations. */
+Rrcp::CapMinter *build_minter(RNS::Identity &identity,
+    const solar_os_reticulum_rrcp_config_v1_t &config, const Rrcp::Bytes &salt)
+{
+    const Rrcp::Bytes owner_public = Rrcp::bytesFromRns(identity.get_public_key());
+    const Rrcp::Bytes owner_hash = Rrcp::ownerHashFromPublicKey(owner_public);
+    if (config.owner_key_hex && config.owner_key_hex[0]) {
+        const Rrcp::Bytes seed = parse_hex_field(config.owner_key_hex, "owner_key_hex");
+        if (seed.size() != 32) throw Rrcp::Error("owner_key_hex must be 32 bytes");
+        return new Rrcp::ShareAuthority(share_name, seed, owner_hash, salt);
+    }
+    std::map<std::string, std::string> tokens;
+    Rrcp::ParsedCaps parsed = Rrcp::parseCaps(split_lines(config.caps));
+    const auto labeled = parsed.labeled.find(share_name);
+    if (labeled != parsed.labeled.end()) tokens = labeled->second;
+    for (const auto &entry : parsed.unlabeled) {
+        if (!tokens.count(entry.first)) tokens[entry.first] = entry.second;
+    }
+    return new Rrcp::ProvisionedCaps(owner_hash, salt,
+        Rrcp::Bytes(owner_public.begin() + 32, owner_public.end()),
+        Rrcp::bytesFromRns(identity.hash()), share_name, tokens);
+}
+
+void append_line(std::string &out, const std::string &line)
+{
+    out.append(line);
+    out.push_back('\n');
+}
+
+/* Find the queued or in-custody job with *id*. Returns the queue and the
+ * (envelope, path) pair, or false when absent. */
+bool find_job(Rrcp::Spool &spool, const std::string &id, std::string &queue,
+    std::pair<Rrcp::Envelope, std::string> &found)
+{
+    for (const char *candidate : {"tx", "custody"}) {
+        for (auto &job : spool.jobs(candidate)) {
+            if (job.first.id() == id) {
+                queue = candidate;
+                found = job;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+esp_err_t solar_os_rrcp_start(const solar_os_reticulum_rrcp_config_v1_t *config)
+{
+    if (!config || !config->spool || !config->share || !config->share_root) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    pthread_mutex_lock(&engine_lock);
+    if (engine) {
+        pthread_mutex_unlock(&engine_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    RNS::Identity *identity = solar_os_reticulum_identity();
+    RNS::Reticulum *reticulum = solar_os_reticulum_rns();
+    if (!solar_os_reticulum_identity_ready() || !reticulum ||
+        !solar_os_reticulum_running()) {
+        pthread_mutex_unlock(&engine_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    try {
+        Rrcp::NodeOptions options;
+        options.spoolRoot = config->spool;
+        options.share = config->share;
+        options.shareRoot = config->share_root;
+        options.nodeName = (config->node_name && config->node_name[0]) ?
+            config->node_name : config->share;
+        if (config->peer && config->peer[0]) options.peer = config->peer;
+        options.maxGrade = (config->max_grade && config->max_grade[0]) ?
+            config->max_grade : "z";
+
+        Rrcp::Bytes salt;
+        if (config->salt_hex && config->salt_hex[0]) {
+            salt = parse_hex_field(config->salt_hex, "salt_hex");
+            if (salt.size() != 32) throw Rrcp::Error("salt_hex must be 32 bytes");
+        }
+        /* The node identity is the share owner: the full 64-byte RNS
+         * public key drives the Dacar issuer hash either way, and mint
+         * mode additionally holds the Ed25519 seed (the private key's
+         * second half). */
+        options.ownerPublicKey = Rrcp::bytesFromRns(identity->get_public_key());
+        options.salt = salt;
+        if (config->owner_key_hex && config->owner_key_hex[0]) {
+            const Rrcp::Bytes seed = parse_hex_field(config->owner_key_hex, "owner_key_hex");
+            if (seed.size() != 32) throw Rrcp::Error("owner_key_hex must be 32 bytes");
+            options.ownerPrivateKey = seed;
+        } else {
+            options.caps = split_lines(config->caps);
+        }
+
+        share_name = options.share;
+        peer_hash = options.peer;
+        max_grade = options.maxGrade;
+        ctl_minter.reset(build_minter(*identity, *config, salt));
+        engine.reset(new Rrcp::Node(*identity, *reticulum,
+            solar_os_rrcp_filesystem(), options));
+        SOLAR_OS_LOGI(TAG, "mounted share=%s dest=%s", options.share.c_str(),
+            engine->destinationHash().c_str());
+    } catch (const std::exception &error) {
+        engine.reset();
+        ctl_minter.reset();
+        share_name.clear();
+        peer_hash.clear();
+        max_grade.clear();
+        SOLAR_OS_LOGE(TAG, "start failed: %s", error.what());
+        pthread_mutex_unlock(&engine_lock);
+        return ESP_FAIL;
+    }
+    pthread_mutex_unlock(&engine_lock);
+    return ESP_OK;
+}
+
+esp_err_t solar_os_rrcp_stop(void)
+{
+    pthread_mutex_lock(&engine_lock);
+    const bool mounted = engine != nullptr;
+    engine.reset();
+    ctl_minter.reset();
+    share_name.clear();
+    peer_hash.clear();
+    max_grade.clear();
+    pthread_mutex_unlock(&engine_lock);
+    return mounted ? ESP_OK : ESP_ERR_INVALID_STATE;
+}
+
+void solar_os_rrcp_step(void)
+{
+    pthread_mutex_lock(&engine_lock);
+    Rrcp::Node *node = engine.get();
+    if (node) {
+        try {
+            node->runOnce();
+        } catch (const std::exception &error) {
+            SOLAR_OS_LOGE(TAG, "step failed: %s", error.what());
+        }
+    }
+    pthread_mutex_unlock(&engine_lock);
+}
+
+esp_err_t solar_os_rrcp_status(char *buffer, size_t capacity)
+{
+    if (!buffer || capacity == 0) return ESP_ERR_INVALID_ARG;
+    pthread_mutex_lock(&engine_lock);
+    Rrcp::Node *node = engine.get();
+    if (!node) {
+        pthread_mutex_unlock(&engine_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    std::string text;
+    try {
+        const Rrcp::Transport &transport = node->transport();
+        const bool linked = !transport.links.empty();
+        append_line(text, std::string("link=reticulum state=") +
+            (linked ? "up" : "down") + " max_grade=" + max_grade);
+        append_line(text, "dest=" + Rrcp::bytesToHex(Rrcp::bytesFromRns(
+            transport.destinationHash())));
+        size_t tx_bytes = 0;
+        const auto queued = node->spool().jobs("tx");
+        for (const auto &job : queued) {
+            tx_bytes += job.first.payload.size();
+            append_line(text, "job=" + job.first.id() + " grade=" + job.first.grade() +
+                " cmd=" + job.first.cmd() + " share=" + share_name +
+                " bytes=" + std::to_string(job.first.payload.size()) + " state=queued");
+        }
+        const auto custody = node->spool().jobs("custody");
+        for (const auto &job : custody) {
+            append_line(text, "job=" + job.first.id() + " grade=" + job.first.grade() +
+                " cmd=" + job.first.cmd() + " share=" + share_name +
+                " bytes=" + std::to_string(job.first.payload.size()) + " state=custody");
+        }
+        append_line(text, "tx_count=" + std::to_string(queued.size()));
+        append_line(text, "tx_bytes=" + std::to_string(tx_bytes));
+        append_line(text, "custody_count=" + std::to_string(custody.size()));
+    } catch (const std::exception &error) {
+        SOLAR_OS_LOGE(TAG, "status failed: %s", error.what());
+        pthread_mutex_unlock(&engine_lock);
+        return ESP_FAIL;
+    }
+    pthread_mutex_unlock(&engine_lock);
+    const size_t written = text.copy(buffer, capacity - 1);
+    buffer[written] = '\0';
+    return written == text.size() ? ESP_OK : ESP_ERR_INVALID_SIZE;
+}
+
+esp_err_t solar_os_rrcp_ctl(const char *line)
+{
+    if (!line || !line[0]) return ESP_ERR_INVALID_ARG;
+    pthread_mutex_lock(&engine_lock);
+    Rrcp::Node *node = engine.get();
+    if (!node) {
+        pthread_mutex_unlock(&engine_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    try {
+        const std::string text(line);
+        if (text == "kick") {
+            node->runOnce();
+        } else if (text.rfind("sync ", 0) == 0) {
+            const std::string share = text.substr(5);
+            if (share != share_name || !ctl_minter) {
+                throw Rrcp::Error("unknown share: " + share);
+            }
+            const Rrcp::ScanResult scanned = node->engine().scan();
+            const std::string identity_hex = Rrcp::bytesToHex(Rrcp::bytesFromRns(
+                solar_os_reticulum_identity()->hash()));
+            if (!scanned.changed.empty() && !peer_hash.empty()) {
+                const Rrcp::Bytes payload = node->engine().buildPushDelta(scanned.changed);
+                if (!payload.empty()) {
+                    node->spool().enqueue(Rrcp::deltaEnvelope(node->spool(),
+                        *ctl_minter, identity_hex, peer_hash, share_name, payload));
+                }
+            }
+            if (!peer_hash.empty()) {
+                node->spool().enqueue(Rrcp::manifestEnvelope(node->engine(),
+                    *ctl_minter, identity_hex, peer_hash));
+            }
+        } else if (text.rfind("grade ", 0) == 0) {
+            const size_t split = text.find(' ', 6);
+            const std::string id = text.substr(6, split == std::string::npos ?
+                split : split - 6);
+            const std::string grade = split == std::string::npos ? std::string() :
+                text.substr(split + 1);
+            if (id.empty() || grade.empty()) throw Rrcp::Error("grade <id> <grade>");
+            std::pair<Rrcp::Envelope, std::string> job;
+            std::string queue;
+            if (!find_job(node->spool(), id, queue, job) || queue != "tx") {
+                throw Rrcp::Error("not queued: " + id);
+            }
+            Rrcp::Envelope moved = job.first;
+            moved.fields["grade"] = grade;
+            node->spool().enqueue(moved);
+            solar_os_rrcp_filesystem()->remove(job.second);
+        } else if (text.rfind("cancel ", 0) == 0) {
+            const std::string id = text.substr(7);
+            std::pair<Rrcp::Envelope, std::string> job;
+            std::string queue;
+            if (!find_job(node->spool(), id, queue, job)) {
+                throw Rrcp::Error("not queued: " + id);
+            }
+            solar_os_rrcp_filesystem()->remove(job.second);
+        } else {
+            pthread_mutex_unlock(&engine_lock);
+            return ESP_ERR_INVALID_ARG;
+        }
+    } catch (const std::exception &error) {
+        SOLAR_OS_LOGE(TAG, "ctl failed: %s", error.what());
+        pthread_mutex_unlock(&engine_lock);
+        return ESP_FAIL;
+    }
+    pthread_mutex_unlock(&engine_lock);
+    return ESP_OK;
+}
