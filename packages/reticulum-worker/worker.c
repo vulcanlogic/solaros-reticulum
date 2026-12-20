@@ -29,6 +29,7 @@ typedef struct {
     char node_name[32];
     char peer[65];
     char grade[2];
+    char media[96];
 } worker_configuration_t;
 
 static const solar_os_native_thread_api_v1_t *threads;
@@ -112,6 +113,8 @@ static bool parse_arguments(int argc, char **argv, worker_configuration_t *confi
             if (!flag_argument(config->peer, sizeof(config->peer), argc, argv, &i)) return false;
         } else if (argument_is(argv[i], "--grade")) {
             if (!flag_argument(config->grade, sizeof(config->grade), argc, argv, &i)) return false;
+        } else if (argument_is(argv[i], "--media")) {
+            if (!flag_argument(config->media, sizeof(config->media), argc, argv, &i)) return false;
         } else {
             return false;
         }
@@ -185,6 +188,7 @@ static bool rrcp_begin(const worker_configuration_t *config)
             .owner_pub_hex = owner_pub,
             .salt_hex = salt,
             .caps = caps,
+            .media = config->media,
         };
         if (rrcp->start(&rrcp_config) != SOLAR_OS_NATIVE_OK) {
             (void)libraries->release(rrcp_lease);

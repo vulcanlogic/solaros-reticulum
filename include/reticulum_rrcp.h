@@ -29,6 +29,10 @@ typedef struct {
     const char *owner_pub_hex; /* 128-hex full RNS public key: provision mode owner */
     const char *salt_hex;      /* 64-hex namespace privacy salt; empty = fail closed (except self-mint) */
     const char *caps;          /* newline-separated provisioned cap tokens, or empty */
+    /* Sneakernet CLA (RRCP SPEC §4.3): absolute path of the removable-media
+     * tray, e.g. /sdcard/rrcp — envelopes are unloaded from and loaded onto
+     * <media>/in. Empty disables the bearer. */
+    const char *media;
 } solar_os_reticulum_rrcp_config_v1_t;
 
 typedef struct {

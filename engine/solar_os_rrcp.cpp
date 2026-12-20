@@ -23,6 +23,7 @@
 
 #include <Rrcp/Handlers.h>
 #include <Rrcp/Node.h>
+#include <Rrcp/Sneakernet.h>
 
 #include "solar_os_log.h"
 
@@ -40,7 +41,9 @@ std::unique_ptr<Rrcp::Node> engine;
 std::string share_name;
 std::string peer_hash;
 std::string max_grade;
+std::string media_mount;
 std::unique_ptr<Rrcp::CapMinter> ctl_minter;
+std::unique_ptr<Rrcp::Exchange> media_exchange;
 
 std::vector<std::string> split_lines(const char *text)
 {
@@ -233,14 +236,27 @@ esp_err_t solar_os_rrcp_start(const solar_os_reticulum_rrcp_config_v1_t *config)
         ctl_minter.reset(build_minter(*identity, mode, options));
         engine.reset(new Rrcp::Node(*identity, *reticulum,
             solar_os_rrcp_filesystem(), options));
+        if (config->media && config->media[0]) {
+            media_mount = config->media;
+            /* The exchange addresses this node by both its transport
+             * destination hash and its identity hash; envelopes from the
+             * paper/media bearers self-attest, so no link is needed. */
+            media_exchange.reset(new Rrcp::Exchange(
+                engine->spool(), &engine->dispatcher(),
+                {engine->destinationHash(),
+                 Rrcp::bytesToHex(Rrcp::bytesFromRns(identity->hash()))},
+                options.maxGrade, -1, -1));
+        }
         SOLAR_OS_LOGI(TAG, "mounted share=%s dest=%s", options.share.c_str(),
             engine->destinationHash().c_str());
     } catch (const std::exception &error) {
         engine.reset();
         ctl_minter.reset();
+        media_exchange.reset();
         share_name.clear();
         peer_hash.clear();
         max_grade.clear();
+        media_mount.clear();
         SOLAR_OS_LOGE(TAG, "start failed: %s", error.what());
         pthread_mutex_unlock(&engine_lock);
         return ESP_FAIL;
@@ -255,9 +271,11 @@ esp_err_t solar_os_rrcp_stop(void)
     const bool mounted = engine != nullptr;
     engine.reset();
     ctl_minter.reset();
+    media_exchange.reset();
     share_name.clear();
     peer_hash.clear();
     max_grade.clear();
+    media_mount.clear();
     pthread_mutex_unlock(&engine_lock);
     return mounted ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
@@ -268,6 +286,11 @@ void solar_os_rrcp_step(void)
     Rrcp::Node *node = engine.get();
     if (node) {
         try {
+            /* The sneakernet bearer first: media arrivals reach the
+             * dispatcher before the RNS drain queues anything new. */
+            if (media_exchange) {
+                media_exchange->sync(media_mount);
+            }
             node->runOnce();
         } catch (const std::exception &error) {
             SOLAR_OS_LOGE(TAG, "step failed: %s", error.what());
