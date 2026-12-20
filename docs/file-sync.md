@@ -121,11 +121,11 @@ Set the clock first (RTC or NTP — see "Clock honesty" in [rrcp.md](rrcp.md)): 
 Then start the worker with the share and the laptop as its peer:
 
 ```text
-job start reticulum <laptop-ip> 4242 --share notes --share-dir /notes \
+job start reticulum <transport node ip> 4242 --share notes --share-dir /notes \
     --peer 096f0e32eff4d7d050690ce5a29eec70
 ```
 
-The `<laptop-ip> 4242` part is bearer plumbing — the one pointed endpoint TCP needs (see "Bearers and discovery" below for why, and for the discovery-native alternative). The sync itself is pure Reticulum: `--peer` is the hash rrcpd announced, and the dial goes through normal RNS path finding over whatever bearers are up. With `--peer` set the device dials the laptop and pushes proactively; without it the device is passive and still syncs whenever the laptop connects to it — either side suffices. Optional flags: `--node-name <name>` (the version-vector name, defaults to the share slug; give each device a distinct one), `--grade <letter>` to cap outbound priority over stingy bearers, `--spool <path>` to relocate the spool.
+`<transport node ip>` is any Reticulum transport node reachable over TCP — it does not have to be the laptop. Both computers must be routable via that transport node for the sync to work: its announces carry the laptop's destination to the device and the device's to the laptop, and the `--peer` dial (the hash rrcpd printed) resolves through it by normal RNS path finding. With `--peer` set the device dials the laptop and pushes proactively; without it the device is passive and still syncs whenever the laptop connects to it — either side suffices. Optional flags: `--node-name <name>` (the version-vector name, defaults to the share slug; give each device a distinct one), `--grade <letter>` to cap outbound priority over stingy bearers, `--spool <path>` to relocate the spool.
 
 Watch it mount and sync:
 
@@ -160,16 +160,14 @@ How the two ends hear about each other, and what you have to configure for it:
 | Bearer | Discovery | Configuration on the device |
 | --- | --- | --- |
 | LoRa (RNode) | native — announces propagate over the air, paths resolve, `--peer` dials by destination hash | `job start reticulum lora radio0 <profile> --share notes ...` — no addresses anywhere |
-| Wi-Fi / Ethernet (TCP) | one pointed endpoint — RNS's TCP pair is a listener and a client, and microReticulum ships no AutoInterface | `job start reticulum <laptop-ip> 4242 --share notes ...` |
+| Wi-Fi / Ethernet (TCP) | one pointed endpoint — RNS's TCP pair is a listener and a client, and microReticulum ships no AutoInterface | `job start reticulum <transport node ip> 4242 --share notes ...`; both ends must be routable via that transport node |
 | Sneakernet tray | the courier is the discovery | `--media /sdcard/rrcp` — no network at all |
 
 The LoRa row is the fully discovery-native case: both ends announce, `--peer <destination-hash>` is resolved through normal RNS path finding, and no IP, port or hostname appears anywhere in the setup. For device-to-device meshes this is the intended default.
 
-The TCP row is today's constraint, not a design choice: the Python reference (and any stock RNS peer) speaks AutoInterface link-local discovery on a LAN, but microReticulum — on every platform it runs, not just SolarOS — has no AutoInterface implementation, so a microReticulum node cannot hear LAN announces and must be handed one TCP endpoint to bootstrap a path. Once the TCP interface is up, everything above it is discovery-driven: the device resolves the laptop's destination hash through the path table and dials it by hash, exactly as it would over the air. Adding AutoInterface to microReticulum (UDP multicast peer discovery over the net service) is the standing fix that would delete the pointed endpoint from this table; until then, the pointed address is the LAN price of admission.
+The TCP row is today's constraint, not a design choice: stock RNS speaks AutoInterface link-local discovery on a LAN, but microReticulum has no AutoInterface implementation, so a microReticulum node cannot hear LAN announces and must be handed one TCP endpoint. Adding AutoInterface to microReticulum (UDP multicast peer discovery over the net service) is the standing fix that would delete the pointed endpoint from this table.
 
-Practical consequence for the guide's main path: on a LAN, start the laptop's listener first, note its printed destination hash, and give the device `--peer <hash>` — the address in the job line only carries packets between the stacks, and every RRCP decision (dialing, announcing, replying) happens by destination hash.
-
-Over LoRa the whole setup is unchanged except the transport: give the laptop an RNode interface in `rns-laptop/config`, start the device with `job start reticulum lora radio0 <profile> --share notes --share-dir /notes ...` (profiles are mandatory — a region is never chosen silently), drop the `--peer` pointing caveat, and expect grade-A ceilings, slow drains, and manifests sized for the air. The `--interval`/scan cadence and the worker's power-aware tick do the pacing for you.
+Start the laptop's listener first and give the device its printed destination hash as `--peer`; every RRCP decision — dialing, announcing, replying — happens by destination hash, never by address. Over LoRa the setup is identical minus the TCP line, with the laptop's RNode interface in `rns-laptop/config` (profiles are mandatory — a region is never chosen silently).
 
 ## Sneakernet variant
 
