@@ -1,55 +1,62 @@
 # Folder sync between SolarOS and a Python rrcpd peer
 
-A working setup guide for keeping a folder of Markdown documents in sync between a SolarOS device (the `reticulum` module's RRCP engine) and a laptop or server running the Python reference implementation (`rrcpd`). The share used throughout is `notes` — a directory of Markdown files — but nothing in the setup is Markdown-specific.
+This guide sets up folder sync between a SolarOS device and a computer that runs the Python `rrcpd` reference implementation. The example share is `notes`, a folder of Markdown files. The procedure works for any folder.
 
-The roles are asymmetric, and that asymmetry is what keeps the provisioning work small:
+The setup is asymmetric. The laptop owns the share. It runs the Python tools and holds the owner key. The SolarOS device holds no owner key. It holds the owner public key, the namespace salt, and two grant tokens for the device. The device stores these three files in the spool `state/` directory.
 
-- The **laptop owns the share**. It runs the full Python tooling (`rrcp-provision`, `dacar`), holds the share owner key, and mints every capability grant.
-- The **SolarOS device is provisioned**. It holds no owner key: it carries the owner's public key, the namespace salt, and two grant tokens minted for the device — exactly the three files the engine reads from the spool's `state/` directory.
-
-The provisioning pair travels **out of band** — an SD card, the sneakernet tray, or SCP. It never travels inside the spool: a node with no anchors fails closed, and the initial anchor set never moves in-band (RRCP SPEC §9.4).
+The provisioning pair travels out of band. Use an SD card, the sneakernet tray, or SCP. Do not send provisioning files through the spool. A node without anchors refuses all jobs, and the initial anchor set never travels in-band (RRCP SPEC §9.4).
 
 ## What you need
 
-- A SolarOS device on an ESP32-S3 board with PSRAM and SD, running SolarOS 5.0.0 with the `reticulum` module installed (`pkg install reticulum` from a matching catalog).
-- A laptop or server with Python 3.9+ and the reference tools installed from PyPI (`rrcp` pulls in `rns` and `dacar`):
+- A SolarOS device on an ESP32-S3 board with PSRAM and SD, with SolarOS 5.0.0 and the `reticulum` module installed.
+- A laptop or server with Python 3.9 or later. Install the reference tools from PyPI:
   ```sh
   pip install rrcp
   ```
-  This provides `rrcpd`, `rrcp-provision` and the `dacar` CLI. Version 0.4.0 tracks the [RRCP 0.4.0](https://github.com/bergie/rrcp) release; the versions here and in the device's vendored engine are kept wire-compatible.
-- Network reach between the two. The simplest is Wi-Fi/Ethernet with the laptop listening on TCP; LoRa works too (see "Over LoRa" below).
+  This installs `rrcpd`, `rrcp-provision`, and the `dacar` CLI. It also installs `rns` and `dacar`, which `rrcp` needs.
+- Network reach between the device and the laptop. See "Bearers and discovery" for the options.
 
 ## 1. Laptop: provision the share
 
-Create the owner identity and the Dacar store (the store generates the namespace salt):
+Create the owner identity:
 
 ```sh
 cd ~/rrcp-work
 rrcp-provision owner owner.identity
-# owner: 8f3a1c9b2e4d7011aabbccddeeff0011  # Dacar trust anchor / issuer hash
-
-dacar init --store dacar-owner --identity owner.identity
-dacar config show --store dacar-owner --reveal
-# ... salt: <64 hex chars> ...
 ```
 
-Record the salt — both ends must hold the same 32 bytes.
+The tool prints the trust-anchor hash. Example output:
 
-Create the laptop's own node identity (distinct from the owner identity; the daemon runs under it):
+```text
+owner: 8f3a1c9b2e4d7011aabbccddeeff0011
+```
+
+Create the Dacar store. The store generates the namespace salt:
+
+```sh
+dacar init --store dacar-owner --identity owner.identity
+dacar config show --store dacar-owner --reveal
+```
+
+Record the salt. Both ends must hold the same 32 bytes.
+
+Create the node identity for the laptop. The daemon runs under it:
 
 ```sh
 rrcp-provision identity laptop.identity
-# identity: 229f6248223ec5096f94b21b7b00f2bd
-# destination: 096f0e32eff4d7d050690ce5a29eec70  # use as --peer on remote nodes
 ```
 
-Give the share a directory and an RNS configuration. How the two ends reach each other is a bearer question, and the destination dialing above it stays the same either way — see "Bearers and discovery" before choosing.
+The tool prints the identity hash and the destination hash. Record the destination hash. Remote nodes use it as their `--peer` value.
 
-For the wired/Wi-Fi case, make the laptop the listener:
+Create the share directory and the RNS configuration:
 
 ```sh
 mkdir -p ~/notes-laptop rns-laptop
-cat > rns-laptop/config <<'EOF'
+```
+
+Write this file to `rns-laptop/config`. It makes the laptop the TCP listener:
+
+```ini
 [reticulum]
 enable_transport = False
 share_instance = No
@@ -61,42 +68,46 @@ share_instance = No
     interface_enabled = True
     listen_ip = 0.0.0.0
     listen_port = 4242
-EOF
 ```
 
-On a real mesh, use AutoInterface, an RNode interface, or whatever bearers your network has — RRCP is bearer-agnostic above the RNS layer.
+For other bearers, use the RNS configuration your network needs. RRCP works over any RNS bearer.
 
-Start the daemon (it prints the transport destination hash the device will dial):
+Start the daemon. It prints its transport destination hash:
 
 ```sh
 rrcpd --spool spool-laptop --share notes --share-root ~/notes-laptop \
       --node laptop --identity laptop.identity \
       --owner-key owner.identity --salt <salt-hex> \
       --rns-config rns-laptop --interval 15
-# rrcpd: announcing 096f0e32eff4d7d050690ce5a29eec70
 ```
 
-The first start also creates `spool-laptop/state/` and logs announces to stderr; the xferlog at `spool-laptop/state/xferlog` is the dispatcher's accounting.
+Example output:
 
-## 2. Laptop: mint the device's grants
+```text
+rrcpd: announcing 096f0e32eff4d7d050690ce5a29eec70
+```
 
-The device identifies itself by its Reticulum node identity hash. On the device:
+The first start creates `spool-laptop/state/`. The xferlog at `spool-laptop/state/xferlog` records all dispatch activity.
+
+## 2. Laptop: mint the device grants
+
+Get the device identity hash. On the device:
 
 ```text
 reticulum identity show
 Identity: <32 hex chars>
 ```
 
-Back on the laptop, mint `write` and `read` grants for that hash on the share's Dacar object (`rrcp:sync:notes`), exported as hex tokens:
+On the laptop, mint a `write` grant and a `read` grant for that hash. The grants authorize the device on the share object `rrcp:sync:notes`:
 
 ```sh
 dacar grant <device-identity-hash> write rrcp:sync:notes --no-apply > write.grant
 dacar grant <device-identity-hash> read  rrcp:sync:notes --no-apply > read.grant
 ```
 
-The grants print as hex on stdout — directly usable as provisioning tokens.
+The grants print as hex. The device uses them as provisioning tokens.
 
-Also extract the owner's full RNS public key (128 hex chars) — the device pins it to verify grants offline:
+Get the owner public key. The device pins it to verify grants offline:
 
 ```sh
 python3 -c "import RNS; print(RNS.Identity.from_file('owner.identity').get_public_key().hex())"
@@ -104,96 +115,135 @@ python3 -c "import RNS; print(RNS.Identity.from_file('owner.identity').get_publi
 
 ## 3. Device: install the provisioning pair
 
-Three files under the spool's state directory, `/sys/spool/rrcp/state/`:
+Write three files to `/sys/spool/rrcp/state/` on the device:
 
 | File | Contents |
 | --- | --- |
 | `cap-salt` | the 64-hex salt from `dacar config show --reveal` |
-| `owner-pub` | the 128-hex owner public key from the Python snippet above |
+| `owner-pub` | the 128-hex owner public key |
 | `caps` | two lines: `write=<contents of write.grant>` and `read=<contents of read.grant>` |
 
-Move them onto the device by whatever channel you trust — SCP/SFTP, the sneakernet tray (below), or typing them into the shell. They are signed-capability material, not secrets, but treat the card with care: whoever writes `state/` decides what the device trusts.
+Move the files to the device with SCP/SFTP, the sneakernet tray, or the shell. Whoever writes `state/` decides what the device trusts. Keep the card safe.
 
 ## 4. Device: start the sync
 
-Set the clock first (RTC or NTP — see "Clock honesty" in [rrcp.md](rrcp.md)): announces carry timestamps peers validate, and Dacar rejects grants dated outside its horizon.
+Set the clock first. Announces carry timestamps, and peers reject bad timestamps. Dacar rejects grants outside its horizon. See "Clock honesty" in [rrcp.md](rrcp.md).
 
-Then start the worker with the share and the laptop as its peer:
+Start the worker:
 
 ```text
 job start reticulum <transport node ip> 4242 --share notes --share-dir /notes \
     --peer 096f0e32eff4d7d050690ce5a29eec70
 ```
 
-`<transport node ip>` is any Reticulum transport node reachable over TCP — it does not have to be the laptop. Both computers must be routable via that transport node for the sync to work: its announces carry the laptop's destination to the device and the device's to the laptop, and the `--peer` dial (the hash rrcpd printed) resolves through it by normal RNS path finding. With `--peer` set the device dials the laptop and pushes proactively; without it the device is passive and still syncs whenever the laptop connects to it — either side suffices. Optional flags: `--node-name <name>` (the version-vector name, defaults to the share slug; give each device a distinct one), `--grade <letter>` to cap outbound priority over stingy bearers, `--spool <path>` to relocate the spool.
+`<transport node ip>` is any Reticulum transport node reachable over TCP. It does not have to be the laptop. Both computers must be routable via that transport node for the sync to work. Its announces carry each end's destination to the other. The `--peer` value is the hash rrcpd printed at start. The device resolves that hash through normal RNS path finding.
 
-Watch it mount and sync:
+Optional flags:
+
+| Flag | Meaning |
+| --- | --- |
+| `--node-name <name>` | The version-vector name. Defaults to the share slug. Give each device a distinct name. |
+| `--grade <letter>` | The outbound priority ceiling. Grades are `0/A/G/W`. Default `z`. |
+| `--spool <path>` | A different spool root. Defaults to `/sys/spool/rrcp`. |
+
+With `--peer` set, the device dials the laptop and pushes changes. Without it, the device is passive. A passive device still syncs when the laptop connects to it.
+
+Check the state:
 
 ```text
 reticulum rrcp status
-# link=reticulum state=up max_grade=z
-# dest=<the device's own rrcp transport destination>
-# tx_count=... tx_bytes=... custody_count=...
-# job=... grade=G cmd=sync-manifest share=notes bytes=... state=queued
 ```
 
-Drop a Markdown file into `/notes` on the device; within a scan interval it appears in `~/notes-laptop` on the laptop, and the device's spool log (`/sys/spool/rrcp/state/xferlog`) shows the verb loop:
+Example output:
+
+```text
+link=reticulum state=up max_grade=z
+dest=<the device rrcp transport destination>
+tx_count=1 tx_bytes=510 custody_count=0
+job=019a4f15 grade=A cmd=sync-manifest share=notes bytes=510 state=queued
+```
+
+Put a Markdown file into `/notes` on the device. The file appears in `~/notes-laptop` on the laptop within one scan interval. The device xferlog shows the verb loop:
 
 ```text
 <ts> <id> <size> <ms> A sync-manifest delivered
 <ts> <id> <size> <ms> G sync-delta delivered
 ```
 
-The laptop's `spool-laptop/state/xferlog` mirrors it in the other direction. Files edited on the laptop flow back the same way — every manifest exchange discovers one-sided edits on both ends.
+The laptop xferlog shows the same verbs in the other direction. Edits on the laptop flow back to the device the same way. Each manifest exchange finds one-sided edits on both ends.
 
 ## Operating
 
-- **Queue and control on the device**: `reticulum rrcp status` (the same ndb snapshot as `/sys/rrcp/status`), `reticulum rrcp sync notes` (scan and queue now), `reticulum rrcp kick`, `reticulum rrcp grade <job-id> A|G|W` to promote or demote a queued job over the next drain, `reticulum rrcp cancel <job-id>`. All of these are also available to on-device apps by writing the same verbs into `/sys/rrcp/ctl`.
-- **Conflicts**: editing the same file on both ends while offline from each other preserves both — the incoming version lands under the original name and the local edit survives as `<stem>.sync-conflict-<YYYYMMDD>-<HHMMSS>-<node>.<ext>` (Syncthing-compatible). Resolve by merging and deleting the conflict copy.
-- **Grades**: `0` flash / `A` priority / `G` normal / `W` bulk. TCP carries everything; a LoRa-only path carries grades up to `A`, so bulk work waits for a better bearer — set `--grade A` on the device to make that explicit.
-- **Revoking the device**: on the laptop, `dacar revoke <device-identity-hash> write rrcp:sync:notes` then `dacar --store dacar-owner spool publish spool-laptop --outbox`. The revocation travels as a sealed paper job (`cmd=lxm`), the device's handler unseals it with its own identity and merges it into the same policy the dispatcher evaluates — the next envelope from the device presenting the old grant is denied, with no re-provisioning and no second out-of-band trip.
+Control the sync with these commands on the device:
 
-## Bearers and discovery
+| Command | Effect |
+| --- | --- |
+| `reticulum rrcp status` | Print the queue state. The same snapshot is at `/sys/rrcp/status`. |
+| `reticulum rrcp sync notes` | Scan the share and queue sync jobs now. |
+| `reticulum rrcp kick` | Run one drain cycle now. |
+| `reticulum rrcp grade <job-id> A|G|W` | Promote or demote a queued job. |
+| `reticulum rrcp cancel <job-id>` | Remove a queued job. |
 
-How the two ends hear about each other, and what you have to configure for it:
+On-device apps can write the same verbs into `/sys/rrcp/ctl`.
 
-| Bearer | Discovery | Configuration on the device |
-| --- | --- | --- |
-| LoRa (RNode) | native — announces propagate over the air, paths resolve, `--peer` dials by destination hash | `job start reticulum lora radio0 <profile> --share notes ...` — no addresses anywhere |
-| Wi-Fi / Ethernet (TCP) | one pointed endpoint — RNS's TCP pair is a listener and a client, and microReticulum ships no AutoInterface | `job start reticulum <transport node ip> 4242 --share notes ...`; both ends must be routable via that transport node |
-| Sneakernet tray | the courier is the discovery | `--media /sdcard/rrcp` — no network at all |
+Conflict rules: two ends edit the same file while offline from each other. The incoming version keeps the original name. The local edit survives as `<stem>.sync-conflict-<YYYYMMDD>-<HHMMSS>-<node>.<ext>`. Merge the two files by hand, then delete the conflict copy.
 
-The LoRa row is the fully discovery-native case: both ends announce, `--peer <destination-hash>` is resolved through normal RNS path finding, and no IP, port or hostname appears anywhere in the setup. For device-to-device meshes this is the intended default.
+Grade rules: TCP carries all grades. A LoRa path carries grades up to `A`. Bulk work waits for a better bearer. Set `--grade A` on the device to make this explicit.
 
-The TCP row is today's constraint, not a design choice: stock RNS speaks AutoInterface link-local discovery on a LAN, but microReticulum has no AutoInterface implementation, so a microReticulum node cannot hear LAN announces and must be handed one TCP endpoint. Adding AutoInterface to microReticulum (UDP multicast peer discovery over the net service) is the standing fix that would delete the pointed endpoint from this table.
-
-Start the laptop's listener first and give the device its printed destination hash as `--peer`; every RRCP decision — dialing, announcing, replying — happens by destination hash, never by address. Over LoRa the setup is identical minus the TCP line, with the laptop's RNode interface in `rns-laptop/config` (profiles are mandatory — a region is never chosen silently).
+Revoke a device: on the laptop, run `dacar revoke <device-identity-hash> write rrcp:sync:notes`, then `dacar --store dacar-owner spool publish spool-laptop --outbox`. The revocation travels as a sealed paper job (`cmd=lxm`). The device handler unseals it and merges it into its policy state. The next envelope from the device with the old grant gets a refusal. No re-provisioning is necessary.
 
 ## Starting it for keeps
 
-**On the device**, put the job start line into the startup script. SolarOS runs one shell script at boot — `/.shell/startup` on flash-root boards, `/flash/.shell/startup` or `/sdcard/.shell/startup` on SD-backed ones, selectable with `setterm startup` (`auto`, the default, uses the mounted board-owned SD). Add the same line you tested by hand:
+On the device, put the job start line into the startup script. SolarOS runs one shell script at boot. The path is `/.shell/startup` on flash-root boards, or `/flash/.shell/startup` or `/sdcard/.shell/startup` on SD-backed boards. Select it with `setterm startup`. The default `auto` uses the mounted SD card.
+
+Add the tested job start line to the startup script. The TCP interface connects in the background and retries every 2 to 60 seconds. A boot before Wi-Fi is up is safe. The RRCP share mounts when the transport starts, and sync begins when a link forms.
+
+Verify after a reboot:
 
 ```text
-job start reticulum <transport node ip> 4242 --share notes --share-dir /notes \
-    --peer 096f0e32eff4d7d050690ce5a29eec70
+job status
+reticulum rrcp status
 ```
 
-The device boots, the job starts, and the TCP interface keeps retrying on its 2–60 s backoff until the transport node answers — booting before Wi-Fi is up is fine, and the RRCP share mounts with the spool open, syncing as soon as a link forms. Verify after a reboot with `job status` and `reticulum rrcp status`. The same line works for the LoRa form (`job start reticulum lora radio0 <profile> ...`), which is the natural startup case for a writerdeck that lives on a desk.
+The same procedure works for the LoRa form: `job start reticulum lora radio0 <profile> ...`.
 
-**On the laptop**, run `rrcpd` under your platform's per-user service manager. The upstream [autostart guide](https://github.com/bergie/rrcp/blob/main/docs/autostart.md) walks it in full — a macOS LaunchAgent and a Linux systemd user unit, with the pieces an interactive walkthrough skips: the real executable path inside your pip/venv (launchd and systemd run no shell), log destinations worth creating, restart throttling matched to the daemon's own retry cadence, and `loginctl enable-linger` for headless nodes that must run from boot without a login. Enable it and both ends re-learn paths from announces after any restart, so reboot order does not matter — the sync resumes on the next manifest interval.
+On the laptop, run `rrcpd` under the per-user service manager. The upstream autostart guide covers this in full: macOS LaunchAgents, Linux systemd user units, executable paths inside pip or venv installs, log destinations, restart throttling, and `loginctl enable-linger` for headless nodes. See [autostart.md](https://github.com/bergie/rrcp/blob/main/docs/autostart.md).
+
+Both ends re-learn paths from announces after a restart. Boot order does not matter.
+
+## Bearers and discovery
+
+| Bearer | Discovery | Device configuration |
+| --- | --- | --- |
+| LoRa (RNode) | Announces propagate over the air. Paths resolve. `--peer` dials by destination hash. | `job start reticulum lora radio0 <profile> --share notes ...`. No addresses. |
+| Wi-Fi and Ethernet (TCP) | One pointed endpoint. RNS uses a listener and a client. microReticulum has no AutoInterface. | `job start reticulum <transport node ip> 4242 --share notes ...`. Both ends must be routable via that transport node. |
+| Sneakernet tray | The courier is the discovery. | `--media /sdcard/rrcp`. No network. |
+
+The LoRa case is fully discovery-native. Both ends announce. `--peer <destination-hash>` resolves through normal RNS path finding. No IP address, port, or hostname appears in the setup. Use this form for device-to-device meshes.
+
+The TCP case needs one pointed endpoint. Stock RNS uses AutoInterface link-local discovery on a LAN. microReticulum has no AutoInterface implementation, so it cannot hear LAN announces. It needs one TCP endpoint. Adding AutoInterface to microReticulum is the standing fix. The fix removes the pointed endpoint from this table.
+
+Start the laptop listener first. Give the device its printed destination hash as `--peer`. All RRCP decisions use destination hashes, not addresses.
+
+The LoRa procedure is the same as the TCP procedure, except the transport line. The laptop uses an RNode interface in `rns-laptop/config`. Radio profiles are mandatory. SolarOS never selects a region silently.
 
 ## Sneakernet variant
 
-For a device and laptop that share no network at all, give the worker a removable-media tray (`--media /sdcard/rrcp`) and run the same tray through the laptop's `rrcp-sneakernet` tooling (RRCP SPEC §4.3): envelopes move as files under `<tray>/rrcp/in`, the `delivered/` ledger prevents re-offering, and custody-flagged jobs return via the compressed custody signal on a later trip. The provisioning pair can ride the very first courier trip.
+For two computers with no network between them, use a removable-media tray. Give the worker the tray with `--media /sdcard/rrcp`. Run the same tray through the `rrcp-sneakernet` tooling on the laptop (RRCP SPEC §4.3). Envelopes move as files under `<tray>/rrcp/in`. The `delivered/` ledger prevents re-delivery. Custody-flagged jobs return with the compressed custody signal on a later trip. The provisioning pair can travel on the first courier trip.
 
 ## Troubleshooting
 
-- **`no announced identity known`** right after start — the peer's announce has not propagated yet; both ends retry on their own cadence, so this is normal for the first seconds (and over LoRa, for the first announce interval).
-- **`rejected cap-denied` in the xferlog** — work through, in order: the salts differ between the ends; `owner-pub` is not the owner identity's full 64-byte public key; the grant's grantee is not the device's `reticulum identity show` hash; the device's clock is outside Dacar's horizon (set the time). The xferlog's `rejected:` reason line narrows it further.
-- **`unauthenticated-sender`** — the envelope arrived without link attestation and its `src` is unusable; over TCP/LoRa the sender is attested by the link, so this means the bearer passed no identity — check that the peer actually dialed rather than the file having been hand-placed into the spool.
-- **Jobs stuck `state=waiting-grade`** — the bearer's ceiling is below the job's grade; `reticulum rrcp grade <job-id> A` to force it over LoRa, or bring the link the grade expects.
-- **Duplicate-looking re-deliveries** on the laptop — replay protection keys on payload digests; identical periodic manifests are expected to dedupe, and every manifest carries fresh `base_seq`/`new_seq` so the receiver still re-compares version vectors.
+- `no announced identity known` right after start. The peer announce has not arrived yet. Both ends retry on their own cadence. Over LoRa, wait one announce interval.
+- `rejected cap-denied` in the xferlog. Check these items in order:
+  1. The salts differ between the ends.
+  2. `owner-pub` is not the owner identity full 64-byte public key.
+  3. The grant grantee is not the device hash from `reticulum identity show`.
+  4. The device clock is outside the Dacar horizon. Set the time.
+  The xferlog `rejected:` reason line gives more detail.
+- `unauthenticated-sender`. The envelope arrived without link attestation, and its `src` field is not acceptable. Over TCP and LoRa the sender is attested by the link. This means the bearer passed no identity. Check that the peer dialed, and that no file was placed into the spool by hand.
+- Jobs stay in `state=waiting-grade`. The bearer ceiling is below the job grade. Run `reticulum rrcp grade <job-id> A` to force the job over LoRa, or bring up the bearer the grade expects.
+- Duplicate deliveries on the laptop. Replay protection keys on payload digests. Identical periodic manifests are normal. Every manifest carries fresh `base_seq` and `new_seq` values, so the receiver compares version vectors each time.
 
 ## Where the contracts live
 
-The wire format, spool layout and authorization rules are normative in the [RRCP SPEC](https://github.com/bergie/rrcp/blob/main/SPEC.md); the reference daemon's own guide is [file-sync.md](https://github.com/bergie/rrcp/blob/main/docs/file-sync.md). The SolarOS side of every path described here — engine, worker arguments, status and control files, provisioning modes — is specified in [rrcp.md](rrcp.md).
+The wire format, spool layout, and authorization rules are normative in the [RRCP SPEC](https://github.com/bergie/rrcp/blob/main/SPEC.md). The reference daemon guide is [file-sync.md](https://github.com/bergie/rrcp/blob/main/docs/file-sync.md). The SolarOS side of every path in this guide is specified in [rrcp.md](rrcp.md).
