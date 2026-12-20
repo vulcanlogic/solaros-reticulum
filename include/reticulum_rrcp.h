@@ -15,12 +15,22 @@
 
 #define SOLAR_OS_RETICULUM_RRCP_ABI 0x52524350U /* "RRCP" */
 
+/* One mounted share: the daemon's ``[share:NAME]`` config section. One
+ * node keeps one identity, one transport destination, and one spool;
+ * every share mounts into the same handler map. */
+typedef struct {
+    const char *share;         /* share slug; Dacar object rrcp:sync:<share> */
+    const char *share_root;    /* absolute synced directory */
+    const char *peer;          /* per-share proactive peer hash; empty = the
+                                * global --peer default, or passive */
+} solar_os_reticulum_rrcp_share_v1_t;
+
 typedef struct {
     const char *spool;         /* absolute spool root, e.g. /sys/spool/rrcp */
-    const char *share;         /* share slug; Dacar object rrcp:sync:<share> */
-    const char *share_root;    /* absolute synced directory, e.g. /notes */
-    const char *node_name;     /* version-vector node name; empty = share */
-    const char *peer;          /* 64-hex peer destination hash; empty = passive */
+    const solar_os_reticulum_rrcp_share_v1_t *shares; /* at least one */
+    size_t share_count;
+    const char *node_name;     /* version-vector node name; empty = first share */
+    const char *peer;          /* 64-hex global proactive peer; empty = passive */
     const char *max_grade;     /* RRCP §2.2 grade letter; empty = "z" */
     /* Provisioning: exactly one of the two modes below. With neither, the
      * node mints its own grants as the share owner (self-mint), and an
@@ -28,7 +38,8 @@ typedef struct {
     const char *owner_key_hex; /* 128-hex full RNS private key: mint mode; empty = provision */
     const char *owner_pub_hex; /* 128-hex full RNS public key: provision mode owner */
     const char *salt_hex;      /* 64-hex namespace privacy salt; empty = fail closed (except self-mint) */
-    const char *caps;          /* newline-separated provisioned cap tokens, or empty */
+    const char *caps;          /* newline-separated provisioned cap tokens, or empty;
+                                * entries may be share-labeled (notes/write=TOKEN) */
     /* Sneakernet CLA (RRCP SPEC §4.3): absolute path of the removable-media
      * tray, e.g. /sdcard/rrcp — envelopes are unloaded from and loaded onto
      * <media>/in. Empty disables the bearer. */

@@ -9,16 +9,16 @@ script uses.
 
 | Tree | Revision |
 | --- | --- |
-| RRCP | `85f5c8d85cbe28ce74f3d7fb7e10e671bd07d0be` ([bergie/rrcp](https://github.com/bergie/rrcp), `main`) |
+| RRCP | `e63bb877546346f314dca79d26f4c2b8705e0ab3` ([bergie/rrcp](https://github.com/bergie/rrcp), `main`) |
 | Dacar | `7afb8b88537bf9bb81e35c069d634500f1a773ef` ([bergie/dacar](https://github.com/bergie/dacar), `main`; release 1.9.1) |
 
-The RRCP pin is upstream `main` at release 0.4.0 plus two commits since the
-release: `becdec50` (`Node::policy()`) and `eeca640` (`Dispatcher::policy()`)
-— exposing the replicated share policy so hosts can bind extra dispatcher
-handlers (the §9 `cmd=lxm` paper handler) to the same state the allowlist
-evaluates, the C++ counterpart of the public `policy` attribute the Python
-and JavaScript dispatchers have always carried. Both are merged upstream and
-recorded in rrcp's `CHANGELOG.md` Unreleased segment.
+The RRCP pin is upstream `main` at release 0.4.0 plus three commits since
+the release: the `Node::policy()` and `Dispatcher::policy()` accessors (the
+C++ counterpart of the public `policy` attribute the Python and JavaScript
+dispatchers have always carried) and `e63bb87` (`NodeOptions::shares`), which
+mounts several shares per Node over one identity, one transport destination,
+and one spool — the daemon's `[share:NAME]` config sections. All are merged
+upstream and recorded in rrcp's `CHANGELOG.md` Unreleased segment.
 
 Both trees are copied verbatim: `cpp/src`, the upstream `CMakeLists.txt` and
 RRCP's test suites, `library.json`, `platformio.ini`, and the top-level

@@ -24,13 +24,16 @@ typedef struct {
     char profile[32];
     uint16_t port;
     char spool[96];
-    char share[32];
-    char share_dir[96];
     char node_name[32];
     char peer[65];
     char grade[2];
     char media[96];
     uint8_t sync_manual;
+    /* Up to four shares: one identity, one spool, one transport. */
+    char share_names[4][32];
+    char share_dirs[4][96];
+    char share_peers[4][65];
+    unsigned share_count;
 } worker_configuration_t;
 
 static const solar_os_native_thread_api_v1_t *threads;
@@ -105,9 +108,18 @@ static bool parse_arguments(int argc, char **argv, worker_configuration_t *confi
         if (argument_is(argv[i], "--spool")) {
             if (!flag_argument(config->spool, sizeof(config->spool), argc, argv, &i)) return false;
         } else if (argument_is(argv[i], "--share")) {
-            if (!flag_argument(config->share, sizeof(config->share), argc, argv, &i)) return false;
+            if (config->share_count >= 4) return false;
+            if (!flag_argument(config->share_names[config->share_count],
+                sizeof(config->share_names[0]), argc, argv, &i)) return false;
+            ++config->share_count;
         } else if (argument_is(argv[i], "--share-dir")) {
-            if (!flag_argument(config->share_dir, sizeof(config->share_dir), argc, argv, &i)) return false;
+            if (config->share_count == 0) return false;
+            if (!flag_argument(config->share_dirs[config->share_count - 1],
+                sizeof(config->share_dirs[0]), argc, argv, &i)) return false;
+        } else if (argument_is(argv[i], "--share-peer")) {
+            if (config->share_count == 0) return false;
+            if (!flag_argument(config->share_peers[config->share_count - 1],
+                sizeof(config->share_peers[0]), argc, argv, &i)) return false;
         } else if (argument_is(argv[i], "--node-name")) {
             if (!flag_argument(config->node_name, sizeof(config->node_name), argc, argv, &i)) return false;
         } else if (argument_is(argv[i], "--peer")) {
@@ -123,9 +135,12 @@ static bool parse_arguments(int argc, char **argv, worker_configuration_t *confi
             return false;
         }
     }
-    if (config->share[0] && !config->spool[0]) {
+    if (config->share_count > 0 && !config->spool[0]) {
         /* The RRCP SPEC §2 canonical spool location. */
         if (!copy_argument(config->spool, sizeof(config->spool), "/sys/spool/rrcp")) return false;
+    }
+    for (unsigned index = 0; index < config->share_count; ++index) {
+        if (!config->share_dirs[index][0]) return false;
     }
     return true;
 }
@@ -163,7 +178,7 @@ static void note_spool(const char *detail)
 
 static bool rrcp_begin(const worker_configuration_t *config)
 {
-    if (!config->share[0] || !config->spool[0] || !config->share_dir[0]) return false;
+    if (config->share_count == 0 || !config->spool[0]) return false;
     if (libraries->acquire(SOLAR_OS_RETICULUM_PROVIDER_ID, SOLAR_OS_RETICULUM_RRCP_ABI,
             sizeof(reticulum_rrcp_v1_t), &rrcp_lease, (const void **)&rrcp) != SOLAR_OS_NATIVE_OK) {
         rrcp = NULL;
@@ -181,10 +196,18 @@ static bool rrcp_begin(const worker_configuration_t *config)
             (void)read_state_file(files, config->spool, "owner-pub", owner_pub, sizeof(owner_pub));
             (void)read_state_file(files, config->spool, "caps", caps, sizeof(caps));
         }
+        solar_os_reticulum_rrcp_share_v1_t shares[4];
+        for (unsigned index = 0; index < config->share_count; ++index) {
+            shares[index] = (solar_os_reticulum_rrcp_share_v1_t){
+                .share = config->share_names[index],
+                .share_root = config->share_dirs[index],
+                .peer = config->share_peers[index],
+            };
+        }
         const solar_os_reticulum_rrcp_config_v1_t rrcp_config = {
             .spool = config->spool,
-            .share = config->share,
-            .share_root = config->share_dir,
+            .shares = shares,
+            .share_count = config->share_count,
             .node_name = config->node_name,
             .peer = config->peer,
             .max_grade = config->grade,
@@ -326,7 +349,7 @@ static int start(int argc, char **argv)
     if (!parse_arguments(argc, argv, &configuration)) return SOLAR_OS_NATIVE_ERROR_INVALID_ARGUMENT;
     int result = reticulum_open_control(lookup, &libraries, &library_lease, &control);
     if (result != SOLAR_OS_NATIVE_OK) return result;
-    if (configuration.share[0]) {
+    if (configuration.share_count > 0) {
         files = solar_os_native_fs_get(lookup, SOLAR_OS_NATIVE_THROUGH(solar_os_native_fs_api_v1_t, replace));
         power = solar_os_native_power_get(lookup, SOLAR_OS_NATIVE_THROUGH(solar_os_native_power_api_v1_t, status));
     }
