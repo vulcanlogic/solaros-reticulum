@@ -4,7 +4,10 @@ How the RRCP store-and-forward spool and folder-sync protocol is integrated into
 
 ## What RRCP adds
 
-RRCP jobs (`.rrcp` envelopes) wait in a local spool, drain toward a peer when a bearer allows their priority grade, survive unacknowledged sends in custody, and are authorized by Dacar (https://github.com/bergie/dacar) capability tokens — there is no trust-the-sender fallback. The workload this module ships is folder sync (the `sync-manifest`, `sync-delta` and `sync-pull` verbs, RRCP SPEC §6): a directory on the device's volume stays in sync with a peer over LoRa or TCP, with per-file version vectors, atomic conflict preservation (`.conflict` suffix names), and strictly-newer-only deletions.
+RRCP jobs (`.rrcp` envelopes) wait in a local spool, drain toward a peer when a bearer allows their priority grade, survive unacknowledged sends in custody, and are authorized by Dacar (https://github.com/bergie/dacar) capability tokens — there is no trust-the-sender fallback. Two workloads ship:
+
+- **Folder sync** (the `sync-manifest`, `sync-delta` and `sync-pull` verbs, RRCP SPEC §6): a directory on the device's volume stays in sync with a peer over LoRa, TCP or the sneakernet tray, with per-file version vectors, Syncthing-style conflict preservation (`<name>.sync-conflict-<stamp>-<node>`), and strictly-newer-only deletions.
+- **Grant sync** (the `cmd=lxm` sealed-paper handler, RRCP SPEC §9): capability grants and revocations travel as sealed paper payloads over any bearer, are unsealed with the node's own identity, and merge into the same policy state the dispatcher evaluates — a revocation issued while the node was offline takes effect on the next envelope, with no re-provisioning.
 
 ## Architecture
 
