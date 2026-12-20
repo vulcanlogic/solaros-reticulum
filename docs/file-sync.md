@@ -229,7 +229,14 @@ The LoRa procedure is the same as the TCP procedure, except the transport line. 
 
 ## Battery-frugal operation
 
-The worker task must run in every mode: it is the Reticulum transport for messaging too, not only for sync. The sync cost is the engine iteration on its cadence: 1 second on the performance and balanced power profiles, 10 seconds on battery, 60 seconds on low power. Each iteration scans the share and may dial the peer. On a battery-limited device this poll can dominate the sync cost.
+The worker task must run in every mode: it is the Reticulum transport for messaging too, not only for sync. Four standing costs exist in every mode, and only the last one disappears with sync pacing:
+
+- The Reticulum loop. The worker pumps the stack on a profile-scaled interval: 5 ms on the performance and balanced profiles, 20 ms on battery, 100 ms on low power. The interval is the wakeup driver on a battery device. It bounds receive latency: a frame waits at most one interval before processing.
+- Arriving announces. Over a busy TCP transport node, announces can arrive every second. Each one wakes the CPU once for a short processing pass. The scaled loop interval bounds the baseline. The stack drops replayed announces at once.
+- The radio and the endpoint. A claimed LoRa radio listens continuously. A configured TCP endpoint holds its retry backoff. These are transport costs, not sync costs.
+- The sync iteration. The engine scan and dial run on the sync cadence: 1 second on the performance and balanced profiles, 10 seconds on battery, 60 seconds on low power. Each iteration scans the share and may dial the peer.
+
+The pacing levels below control only the last item. Mode 4 stops the first three as well.
 
 Four levels of pacing exist:
 

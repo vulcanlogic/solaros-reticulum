@@ -206,6 +206,26 @@ static bool rrcp_begin(const worker_configuration_t *config)
     return false;
 }
 
+/* The Reticulum loop is the wakeup driver on a battery device: it runs
+ * even when nothing happens, and every arriving announce adds one more
+ * wakeup. Scale the loop with the power profile the same way the RRCP
+ * cadence is scaled. The cost is bounded receive latency: a frame waits
+ * at most one loop interval before processing. */
+static uint32_t loop_interval_ms(void)
+{
+    solar_os_native_power_status_v1_t status;
+    if (!power || power->status(&status) != SOLAR_OS_NATIVE_OK) return 5U;
+    switch (status.effective_profile) {
+    case SOLAR_OS_NATIVE_POWER_PERFORMANCE:
+    case SOLAR_OS_NATIVE_POWER_BALANCED:
+        return 5U;
+    case SOLAR_OS_NATIVE_POWER_BATTERY:
+        return 20U;
+    default:
+        return 100U;
+    }
+}
+
 static uint32_t rrcp_interval_ms(void)
 {
     solar_os_native_power_status_v1_t status;
@@ -279,7 +299,7 @@ static void run_worker(void *arg)
                 due = now + (config->sync_manual ? 60000U : rrcp_interval_ms());
             }
         }
-        time_api->sleep_ms(5);
+        time_api->sleep_ms(loop_interval_ms());
     }
     if (spooling) (void)rrcp->stop();
     (void)control->stop();
