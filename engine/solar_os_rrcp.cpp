@@ -31,6 +31,16 @@ namespace {
 
 constexpr const char *TAG = "rrcp";
 
+/* The §9 ``cmd=lxm`` handler: grant-sync travels as sealed paper payloads
+ * (RRCP SPEC §9) and lands in the same policy state the dispatcher
+ * evaluates. The resolver stays off: the paper sender's identity verdict
+ * is honest when unknown. */
+void wire_lxm_handler(RNS::Identity &identity, Rrcp::Node &node)
+{
+    node.dispatcher().handlers()["lxm"] =
+        Rrcp::buildLxmHandler(&node.policy(), identity);
+}
+
 pthread_mutex_t engine_lock = PTHREAD_MUTEX_INITIALIZER;
 std::unique_ptr<Rrcp::Node> engine;
 
@@ -236,6 +246,7 @@ esp_err_t solar_os_rrcp_start(const solar_os_reticulum_rrcp_config_v1_t *config)
         ctl_minter.reset(build_minter(*identity, mode, options));
         engine.reset(new Rrcp::Node(*identity, *reticulum,
             solar_os_rrcp_filesystem(), options));
+        wire_lxm_handler(*identity, *engine);
         if (config->media && config->media[0]) {
             media_mount = config->media;
             /* The exchange addresses this node by both its transport
