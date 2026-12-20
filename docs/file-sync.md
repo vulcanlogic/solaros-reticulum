@@ -279,7 +279,7 @@ Inbound sync needs no timer in any mode. A peer that dials the device delivers m
 
    The 2-minute delay lets announces propagate and paths resolve after the start. The kick dials the peer, scans, and drains within its own timeouts. The 8-minute stop window leaves the link up for the peer's replies and the custody acknowledgements. Between cycles the stack is off: no radio listen, no retries, no loop. The schedule itself re-runs the cycle at the next interval.
 
-   Two caveats. While the stack is down, inbound sync does not arrive; a peer must hold traffic for the device, which custody and the propagation nodes do. And a device with no radio claim draws boot-level power only, so this mode suits a writerdeck between uses rather than an always-on gateway.
+   Two caveats exist. While the stack is down, inbound sync does not arrive. A peer must hold traffic for the device, which custody and the propagation nodes do. And a device with no radio claim draws boot-level power only, so this mode suits a writerdeck between uses rather than an always-on gateway.
 
 ## Sneakernet variant
 

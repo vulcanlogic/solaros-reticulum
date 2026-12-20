@@ -39,6 +39,7 @@ job start reticulum example.example 4242 --share notes --share-dir /notes
 | `--node-name <name>` | The version-vector node name. Defaults to the first share slug. |
 | `--peer <hash>` | The 64-hex destination hash of the remote `rrcp.transport` destination, the default for every share. Without it, the node is passive. It still syncs when a peer connects. |
 | `--share-peer <hash>` | A proactive peer for the most recent `--share` only. It overrides `--peer` for that share. |
+| `--sync-manual` | No free-running sync. The worker consumes the control file and refreshes the status snapshot once per minute. The control verbs run the engine when they arrive. |
 | `--grade <letter>` | The outbound ceiling on the RRCP grade scale `0/A/G/W`. Default `z`. |
 | `--media <path>` | The removable-media sneakernet tray, for example `/sdcard/rrcp`. Envelopes load and unload at `<media>/rrcp/in` per SPEC §4.3. The bearer runs on every maintenance pass. |
 
