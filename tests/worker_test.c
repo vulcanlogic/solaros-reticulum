@@ -1,10 +1,12 @@
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 
 #include "reticulum_control.h"
+#include "reticulum_rrcp.h"
 #include "solar_os_native_client.h"
 #include "solar_os_native_job_abi.h"
 #include "solar_os_native_message_provider_abi.h"
@@ -39,6 +41,49 @@ static int transport_stop(void)
     return SOLAR_OS_NATIVE_OK;
 }
 
+/* The RRCP table the worker mounts when a share is configured. */
+static int rrcp_starts, rrcp_stops, rrcp_steps;
+static char rrcp_share[32], rrcp_share_dir[96], rrcp_peer[65], rrcp_grade[2];
+static bool rrcp_fail_start;
+
+static int rrcp_start(const solar_os_reticulum_rrcp_config_v1_t *config)
+{
+    assert(config && config->spool && config->share && config->share_root);
+    ++rrcp_starts;
+    if (rrcp_fail_start) return SOLAR_OS_NATIVE_ERROR_FAILED;
+    strncpy(rrcp_share, config->share, sizeof(rrcp_share) - 1);
+    strncpy(rrcp_share_dir, config->share_root, sizeof(rrcp_share_dir) - 1);
+    strncpy(rrcp_peer, config->peer, sizeof(rrcp_peer) - 1);
+    strncpy(rrcp_grade, config->max_grade, sizeof(rrcp_grade) - 1);
+    return SOLAR_OS_NATIVE_OK;
+}
+
+static int rrcp_stop(void)
+{
+    ++rrcp_stops;
+    return SOLAR_OS_NATIVE_OK;
+}
+
+static void rrcp_step(void) { ++rrcp_steps; }
+
+static int rrcp_status(char *buffer, size_t capacity)
+{
+    snprintf(buffer, capacity, "tx_count=0\n");
+    return SOLAR_OS_NATIVE_OK;
+}
+
+static int rrcp_ctl(const char *line)
+{
+    (void)line;
+    return SOLAR_OS_NATIVE_OK;
+}
+
+static const reticulum_rrcp_v1_t rrcp_table = {
+    .abi_version = SOLAR_OS_RETICULUM_RRCP_ABI, .struct_size = sizeof(rrcp_table),
+    .start = rrcp_start, .stop = rrcp_stop, .step = rrcp_step,
+    .status = rrcp_status, .ctl = rrcp_ctl,
+};
+
 static const reticulum_control_v1_t control = {
     .abi_version = SOLAR_OS_RETICULUM_CONTROL_ABI, .struct_size = sizeof(control),
     .start = transport_start, .step = transport_step, .stop = transport_stop,
@@ -54,6 +99,12 @@ static int acquire(const char *id, uint32_t version, uint32_t size,
     solar_os_native_handle_t *lease, const void **api)
 {
     assert(!strcmp(id, SOLAR_OS_RETICULUM_PROVIDER_ID));
+    if (version == SOLAR_OS_RETICULUM_RRCP_ABI) {
+        assert(size == sizeof(rrcp_table));
+        *lease = 3;
+        *api = &rrcp_table;
+        return SOLAR_OS_NATIVE_OK;
+    }
     if (version == SOLAR_OS_NATIVE_MESSAGE_PROVIDER_DISCOVERY_ABI) {
         static const solar_os_native_message_provider_discovery_v1_t discovery = {
             SOLAR_OS_NATIVE_MESSAGE_PROVIDER_DISCOVERY_ABI, sizeof(discovery), discover_provider,
@@ -72,8 +123,14 @@ static int acquire(const char *id, uint32_t version, uint32_t size,
     return SOLAR_OS_NATIVE_OK;
 }
 
+static int rrcp_release;
+
 static int release(solar_os_native_handle_t lease)
 {
+    if (lease == 3) {
+        ++rrcp_release;
+        return SOLAR_OS_NATIVE_OK;
+    }
     if (lease == 2) {
         assert(discovery_leased && leased);
         discovery_leased = false;
@@ -113,6 +170,14 @@ static void sleep_ms(uint32_t delay)
     nanosleep(&time, NULL);
 }
 
+static int64_t now_us(void) { return 1; }
+
+static void time_api_sleep(int milliseconds)
+{
+    const struct timespec delay = {.tv_nsec = (long)milliseconds * 1000000L};
+    nanosleep(&delay, NULL);
+}
+
 static int find_job(const char *name, solar_os_job_inspection_v1_t *inspection)
 {
     assert(!strcmp(name, SOLAR_OS_RETICULUM_JOB_NAME));
@@ -137,7 +202,7 @@ static const void *lookup(const char *name, uint32_t abi, uint32_t size)
     static const solar_os_native_thread_api_v1_t threads =
         {.abi_version = 1, .struct_size = sizeof(threads), .worker_start = worker_start, .worker_join = worker_join};
     static const solar_os_native_time_api_v1_t time =
-        {.abi_version = 1, .struct_size = sizeof(time), .sleep_ms = sleep_ms};
+        {.abi_version = 1, .struct_size = sizeof(time), .now_us = now_us, .sleep_ms = sleep_ms};
     static const solar_os_native_jobs_api_v1_t jobs =
         {.abi_version = 1, .struct_size = sizeof(jobs), .find = find_job, .note_resource = note_resource};
     assert(abi == 1);
@@ -193,4 +258,28 @@ int main(void)
     assert(job.start(3, script) == SOLAR_OS_NATIVE_OK && resources == 3);
     job.stop();
     assert(!leased && joined && stopped);
+
+    /* The RRCP share mounts with the transport and tears down with it. */
+    char *shared[] = {"reticulum", "example", "1234", "--share", "notes",
+        "--share-dir", "/notes", "--peer", "aa00", "--grade", "A"};
+    expected_host = shared[1];
+    expected_port = 1234;
+    expected_radio = "";
+    expected_profile = "";
+    assert(job.start(11, shared) == SOLAR_OS_NATIVE_OK && leased);
+    time_api_sleep(50);  /* let the worker thread mount the share */
+    assert(rrcp_starts == 1 && !strcmp(rrcp_share, "notes") &&
+        !strcmp(rrcp_share_dir, "/notes") && !strcmp(rrcp_peer, "aa00") &&
+        !strcmp(rrcp_grade, "A") && resources == 5);
+    job.stop();
+    assert(rrcp_stops == 1 && rrcp_release == 1);
+
+    /* A failed RRCP start degrades to messaging-only: the transport still
+     * runs, and the table lease is released. */
+    rrcp_fail_start = true;
+    assert(job.start(11, shared) == SOLAR_OS_NATIVE_OK && leased);
+    time_api_sleep(50);
+    assert(rrcp_starts == 2 && rrcp_release == 2 && resources == 6);
+    job.stop();
+    rrcp_fail_start = false;
 }
