@@ -169,6 +169,39 @@ The TCP row is today's constraint, not a design choice: stock RNS speaks AutoInt
 
 Start the laptop's listener first and give the device its printed destination hash as `--peer`; every RRCP decision — dialing, announcing, replying — happens by destination hash, never by address. Over LoRa the setup is identical minus the TCP line, with the laptop's RNode interface in `rns-laptop/config` (profiles are mandatory — a region is never chosen silently).
 
+## Starting it for keeps
+
+**On the device**, put the job start line into the startup script. SolarOS runs one shell script at boot — `/.shell/startup` on flash-root boards, `/flash/.shell/startup` or `/sdcard/.shell/startup` on SD-backed ones, selectable with `setterm startup` (`auto`, the default, uses the mounted board-owned SD). Add the same line you tested by hand:
+
+```text
+job start reticulum <transport node ip> 4242 --share notes --share-dir /notes \
+    --peer 096f0e32eff4d7d050690ce5a29eec70
+```
+
+The device boots, the job starts, and the TCP interface keeps retrying on its 2–60 s backoff until the transport node answers — booting before Wi-Fi is up is fine, and the RRCP share mounts with the spool open, syncing as soon as a link forms. Verify after a reboot with `job status` and `reticulum rrcp status`. The same line works for the LoRa form (`job start reticulum lora radio0 <profile> ...`), which is the natural startup case for a writerdeck that lives on a desk.
+
+**On the laptop**, run `rrcpd` under a systemd user unit:
+
+```ini
+# ~/.config/systemd/user/rrcpd.service
+[Unit]
+Description=RRCP sync daemon for the notes share
+After=network-online.target
+
+[Service]
+ExecStart=rrcpd --spool %h/rrcp-work/spool-laptop \
+    --share notes --share-root %h/notes-laptop --node laptop \
+    --identity %h/rrcp-work/laptop.identity --owner-key %h/rrcp-work/owner.identity \
+    --salt <salt-hex> --rns-config %h/rrcp-work/rns-laptop --interval 15
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+Then `systemctl --user enable --now rrcpd`. Both ends re-learn paths from announces after any restart, so reboot order does not matter — the sync resumes on the next manifest interval.
+
 ## Sneakernet variant
 
 For a device and laptop that share no network at all, give the worker a removable-media tray (`--media /sdcard/rrcp`) and run the same tray through the laptop's `rrcp-sneakernet` tooling (RRCP SPEC §4.3): envelopes move as files under `<tray>/rrcp/in`, the `delivered/` ledger prevents re-offering, and custody-flagged jobs return via the compressed custody signal on a later trip. The provisioning pair can ride the very first courier trip.
