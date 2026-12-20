@@ -7,6 +7,8 @@ extern "C" {
 }
 #include "reticulum_control.h"
 #include "reticulum_provider.h"
+#include "reticulum_rrcp.h"
+#include "solar_os_rrcp.h"
 #include "solar_os_native_client.h"
 #include "solar_os_native_message_provider_abi.h"
 #include "solar_os_native_support.h"
@@ -150,10 +152,48 @@ const solar_os_native_message_provider_discovery_v1_t discovery = {
     SOLAR_OS_NATIVE_MESSAGE_PROVIDER_DISCOVERY_ABI, sizeof(discovery), discover,
 };
 
+int rrcp_start_call(const solar_os_reticulum_rrcp_config_v1_t *config)
+{
+    if (!initialized) return SOLAR_OS_NATIVE_ERROR_INVALID_STATE;
+    const int result = solar_os_native_result_value(error_call<
+        solar_os_rrcp_start, esp_err_t>(config));
+    return result == ESP_ERR_INVALID_STATE ? SOLAR_OS_NATIVE_ERROR_INVALID_STATE : result;
+}
+
+int rrcp_stop_call()
+{
+    return solar_os_native_result_value(error_call<solar_os_rrcp_stop, esp_err_t>());
+}
+
+void rrcp_step_call()
+{
+    solar_os_rrcp_step();
+}
+
+int rrcp_status_call(char *buffer, size_t capacity)
+{
+    if (!initialized) return SOLAR_OS_NATIVE_ERROR_INVALID_STATE;
+    return solar_os_native_result_value(error_call<
+        solar_os_rrcp_status, esp_err_t>(buffer, capacity));
+}
+
+int rrcp_ctl_call(const char *line)
+{
+    if (!initialized) return SOLAR_OS_NATIVE_ERROR_INVALID_STATE;
+    return solar_os_native_result_value(error_call<solar_os_rrcp_ctl, esp_err_t>(line));
+}
+
+const reticulum_rrcp_v1_t rrcp = {
+    .abi_version = SOLAR_OS_RETICULUM_RRCP_ABI, .struct_size = sizeof(rrcp),
+    .start = rrcp_start_call, .stop = rrcp_stop_call, .step = rrcp_step_call,
+    .status = rrcp_status_call, .ctl = rrcp_ctl_call,
+};
+
 int select_api(uint32_t version, uint32_t size, const void **table)
 {
     if (version == discovery.abi_version && size <= sizeof(discovery)) *table = &discovery;
     else if (version == control.abi_version && size <= sizeof(control)) *table = &control;
+    else if (version == rrcp.abi_version && size <= sizeof(rrcp)) *table = &rrcp;
     else return SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
     return SOLAR_OS_NATIVE_OK;
 }
