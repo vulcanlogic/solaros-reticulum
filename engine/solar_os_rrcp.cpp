@@ -37,8 +37,10 @@ constexpr const char *TAG = "rrcp";
  * is honest when unknown. */
 void wire_lxm_handler(RNS::Identity &identity, Rrcp::Node &node)
 {
+    /* The dispatcher-shaped accessor mirrors the Python and JavaScript
+     * ports' public dispatcher.policy attribute. */
     node.dispatcher().handlers()["lxm"] =
-        Rrcp::buildLxmHandler(&node.policy(), identity);
+        Rrcp::buildLxmHandler(node.dispatcher().policy(), identity);
 }
 
 pthread_mutex_t engine_lock = PTHREAD_MUTEX_INITIALIZER;
