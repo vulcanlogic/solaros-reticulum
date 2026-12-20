@@ -22,7 +22,7 @@ Start the worker with a share:
 job start reticulum example.example 4242 --share notes --share-dir /notes
 ```
 
-Arguments: `--share` is the sync slug, `--share-dir` the absolute directory to sync, and the optional flags are `--spool` (defaults to the SPEC's `/sys/spool/rrcp`), `--node-name` (version-vector name, defaults to the share), `--peer` (64-hex destination hash of the remote `rrcp.transport` destination; without it the node is passive — it still syncs whenever a peer connects) and `--grade` (the outbound ceiling on the RRCP grade scale `0/A/G/W`, default `z`).
+Arguments: `--share` is the sync slug, `--share-dir` the absolute directory to sync, and the optional flags are `--spool` (defaults to the SPEC's `/sys/spool/rrcp`), `--node-name` (version-vector name, defaults to the share), `--peer` (64-hex destination hash of the remote `rrcp.transport` destination; without it the node is passive — it still syncs whenever a peer connects), `--grade` (the outbound ceiling on the RRCP grade scale `0/A/G/W`, default `z`), and `--media` (absolute path of the removable-media sneakernet tray, e.g. `/sdcard/rrcp`; envelopes are unloaded from and loaded onto `<media>/rrcp/in` per SPEC §4.3, and the bearer runs on every maintenance pass).
 
 Then inspect and control:
 
