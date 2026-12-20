@@ -9,8 +9,14 @@ script uses.
 
 | Tree | Revision |
 | --- | --- |
-| RRCP | `12b733e5cc90c93ea84ce03247ce4d59f4cde816` ([bergie/rrcp](https://github.com/bergie/rrcp), release 0.4.0, `main`) |
+| RRCP | `becdec50d63e0b13624d692a35e5c9e1f62def80` ([bergie/rrcp](https://github.com/bergie/rrcp), branch `node-policy-accessor`: release 0.4.0 plus the commit below) |
 | Dacar | `7afb8b88537bf9bb81e35c069d634500f1a773ef` ([bergie/dacar](https://github.com/bergie/dacar), `main`; release 1.9.1) |
+
+The RRCP pin carries one fork commit on top of release 0.4.0: `becdec50`,
+`Node::policy()` exposing the replicated share policy so hosts can bind extra
+dispatcher handlers (the §9 `cmd=lxm` paper handler) to the same state the
+allowlist evaluates. It is to be proposed upstream; once merged, the pin
+moves to upstream `main` itself.
 
 Both trees are copied verbatim: `cpp/src`, the upstream `CMakeLists.txt` and
 RRCP's test suites, `library.json`, `platformio.ini`, and the top-level
