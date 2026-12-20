@@ -231,7 +231,7 @@ The LoRa procedure is the same as the TCP procedure, except the transport line. 
 
 The worker task must run in every mode: it is the Reticulum transport for messaging too, not only for sync. The sync cost is the engine iteration on its cadence: 1 second on the performance and balanced power profiles, 10 seconds on battery, 60 seconds on low power. Each iteration scans the share and may dial the peer. On a battery-limited device this poll can dominate the sync cost.
 
-Three levels of pacing exist:
+Four levels of pacing exist:
 
 1. **Power profile.** The default. SolarOS selects the cadence. No extra flags.
 2. **Manual sync.** Start the worker with `--sync-manual`. The timer never steps the engine. The control verbs run it when they arrive. Run `reticulum rrcp kick` by hand, or let a schedule run it:
@@ -246,6 +246,33 @@ Three levels of pacing exist:
 3. **Passive node.** Start without `--peer`. The device never dials and never pushes. It syncs only when the peer dials it.
 
 Inbound sync needs no timer in any mode. A peer that dials the device delivers manifests and deltas at arrival, because arrival dispatch runs from the transport callbacks. Only outbound work (scan, dial, drain) waits for a kick. A fully idle device holds its radios down and pays only the one-minute status check.
+
+4. **Duty cycle the whole transport.** With `--sync-manual` the sync sleeps, but the Reticulum stack keeps standing: the LoRa radio stays claimed and listening, a configured TCP endpoint keeps its retry backoff, and the worker loop pumps for messaging. To have Reticulum off in between, stop the job. `job stop reticulum` releases the radio, closes TCP, and drops the share. LXMF recovers through propagation nodes: messages that arrive while the stack is down wait there, and the LXMF sync fetches them on the next start. The spool and custody hold sync work on disk, so a stopped job loses nothing.
+
+   Run the duty cycle with schedules and scripts. Schedules persist, so this is registered once:
+
+   ```text
+   schedule add rrcp-cycle every 6h run /.shell/rrcp-cycle
+   ```
+
+   Three scripts make one cycle:
+
+   ```text
+   /.shell/rrcp-cycle:
+   job start reticulum lora radio0 <profile> --share notes --share-dir /notes --sync-manual
+   schedule add rrcp-kick in 2m run /.shell/rrcp-kick
+
+   /.shell/rrcp-kick:
+   reticulum rrcp kick
+   schedule add rrcp-stop in 8m run /.shell/rrcp-stop
+
+   /.shell/rrcp-stop:
+   job stop reticulum
+   ```
+
+   The 2-minute delay lets announces propagate and paths resolve after the start. The kick dials the peer, scans, and drains within its own timeouts. The 8-minute stop window leaves the link up for the peer's replies and the custody acknowledgements. Between cycles the stack is off: no radio listen, no retries, no loop. The schedule itself re-runs the cycle at the next interval.
+
+   Two caveats. While the stack is down, inbound sync does not arrive; a peer must hold traffic for the device, which custody and the propagation nodes do. And a device with no radio claim draws boot-level power only, so this mode suits a writerdeck between uses rather than an always-on gateway.
 
 ## Sneakernet variant
 
