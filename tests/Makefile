@@ -18,7 +18,7 @@ RNS_OBJS := $(patsubst $(RNS)/%.cpp,$(BUILD_DIR)/rns/%.o,$(filter %.cpp,$(RNS_SR
 HOST_CRYPTO_OBJS := $(addprefix $(BUILD_DIR)/crypto/,md.o sha256.o sha512.o aes.o platform_util.o constant_time.o)
 CURVE_OBJS := $(addprefix $(BUILD_DIR)/ed25519/,fe.o ge.o keypair.o sc.o sha512.o sign.o verify.o)
 
-TESTS := reticulum_hdlc_test reticulum_lora_frame_test lxmf_format_test lxmf_stamp_test rrcp_fs_test rrcp_sync_test rrcp_command_test worker_test
+TESTS := reticulum_hdlc_test reticulum_lora_frame_test lxmf_format_test lxmf_stamp_test rrcp_fs_test rrcp_sync_test rrcp_sneakernet_test rrcp_command_test worker_test
 ifneq ($(wildcard $(MBEDTLS)/library/sha256.c),)
 TESTS += lxmf_sync_test
 endif
@@ -87,8 +87,7 @@ $(BUILD_DIR)/rnsync/%.o: ../vendor/microreticulum/%.c
 # RNS::Destination/Link symbols the test does not exercise; the sync, spool,
 # dispatcher, auth and codec stack compiles and links standalone.
 RRCP_LIB_SRCS := $(shell find ../vendor/rrcp/cpp/src -name '*.cpp' ! -name 'main.cpp' \
-	! -name 'Node.cpp' ! -name 'Transport.cpp' ! -name 'Sneakernet.cpp' \
-	! -name 'Provisioning.cpp')
+	! -name 'Node.cpp' ! -name 'Transport.cpp' ! -name 'Provisioning.cpp')
 RRCP_LIB_OBJS := $(patsubst ../vendor/rrcp/cpp/src/%.cpp,$(BUILD_DIR)/rrcp/%.o,$(RRCP_LIB_SRCS))
 DACAR_LIB_SRCS := $(shell find ../vendor/dacar/cpp/src/Dacar -name '*.cpp' \
 	! -name 'PosixStore.cpp' ! -name 'RfedCompact.cpp' ! -name 'RnsChallenge.cpp')
@@ -128,6 +127,14 @@ $(BUILD_DIR)/rrcp_sync_test: rrcp_sync_test.cpp $(RRCP_LIB_OBJS) $(DACAR_LIB_OBJ
 	mkdir -p "$(@D)"
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=gnu++17 -w $(RRCP_TEST_DEFS) $(RRCP_TEST_INC) \
 		$^ -o $@
+
+$(BUILD_DIR)/rrcp-sneakernet-test: rrcp_sneakernet_test.cpp $(RRCP_LIB_OBJS) $(DACAR_LIB_OBJS) \
+		$(BUILD_DIR)/rrcp-fs-seam.o $(RNSYNC_OBJS) \
+		$(RRCPCURVE_OBJS) $(BUILD_DIR)/rrcp-curve/x25519.o $(BUILD_DIR)/solar_test_platform.o | \
+		$(BUILD_DIR) $(BUILD_DIR)/fake-include/sdkconfig.h
+	mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=gnu++17 -w $(RRCP_TEST_DEFS) $(RRCP_TEST_INC) \
+		$< $(filter-out $<,$^) -o $@
 
 $(BUILD_DIR)/rrcp-fs-seam.o: ../engine/solar_os_rrcp_fs.cpp $(BUILD_DIR)/fake-include/sdkconfig.h
 	mkdir -p "$(@D)"
