@@ -12,11 +12,11 @@ The provisioning pair travels **out of band** — an SD card, the sneakernet tra
 ## What you need
 
 - A SolarOS device on an ESP32-S3 board with PSRAM and SD, running SolarOS 5.0.0 with the `reticulum` module installed (`pkg install reticulum` from a matching catalog).
-- A laptop or server with Python 3.9+ and both reference packages installed:
+- A laptop or server with Python 3.9+ and the reference tools installed from PyPI (`rrcp` pulls in `rns` and `dacar`):
   ```sh
-  git clone https://github.com/bergie/dacar && cd dacar/python && pip install -e ".[transport]"
-  git clone https://github.com/bergie/rrcp && cd rrcp/python && pip install -e .
+  pip install rrcp
   ```
+  This provides `rrcpd`, `rrcp-provision` and the `dacar` CLI. Version 0.4.0 tracks the [RRCP 0.4.0](https://github.com/bergie/rrcp) release; the versions here and in the device's vendored engine are kept wire-compatible.
 - Network reach between the two. The simplest is Wi-Fi/Ethernet with the laptop listening on TCP; LoRa works too (see "Over LoRa" below).
 
 ## 1. Laptop: provision the share
