@@ -61,5 +61,11 @@ Grants for peers are minted out of band: the `dacar` CLI or an owner's tooling i
 
 - `scripts/vendor_rrcp.py` re-vendors at pinned revisions and refuses to run against a stale pin list.
 - Native oracle: the vendored upstream Unity suites, run against the vendored trees; commands are in `vendor/rrcp/README.solaros.md`.
-- Host suite (`tests/`, `make test`): the filesystem seam over the SolarOS fs service (`rrcp_fs_test`), the command surface (`rrcp_command_test`), worker mount, teardown and degradation (`worker_test`), plus the pre-existing transport and LXMF format tests.
+- Host suite (`tests/`, `make test`): the filesystem seam over the SolarOS fs service (`rrcp_fs_test`), the sync verb loop (`rrcp_sync_test`), the sneakernet tray (`rrcp-sneakernet-test`), grant-sync revocation (`rrcp-grant-test`), the command surface (`rrcp_command_test`), worker mount/teardown/ctl maintenance (`worker_test`), plus the pre-existing transport and LXMF format tests.
 - The full ESP32-S3 cross-build (`python3 build.py`) is the remaining gate before device use; it needs the `../solar_os` checkout.
+
+## Bring-up checkpoints
+
+- **Worker stack.** The worker task runs the Reticulum loop, LXMF and the RRCP engine (sync scan, dispatcher, Dacar evaluation) on `RETICULUM_WORKER_STACK_BYTES` (16 KB today). The engine records the high-water mark via `solar_os_reticulum_note_stack_watermark`; check it on first bring-up and size the job accordingly before trusting LoRa-scale sync shares.
+- **Spool volume.** The default spool root `/sys/spool/rrcp` sits on the default volume (SD on SolarWriter-class boards). The §8 ingest bound and `max_file_bytes` (64 KB default) cap individual jobs, but custody retries can hold several copies of one job — budget the volume for the shares configured.
+- **Clock honesty.** Dacar drops operations older than the deletion horizon (30 days) measured against the node's own clock, and rejects future-skewed ones beyond 24 h — a device with no sane clock denies its own provisioning until time is set. Grant HLCs inherit whatever clock the node holds; mesh time (RRCP profile model, SPEC §2.3 of the platform docs) is the fix, not a re-provision.
