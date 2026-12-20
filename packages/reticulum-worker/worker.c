@@ -1,18 +1,34 @@
 #include <errno.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "reticulum_client.h"
+#include "reticulum_rrcp.h"
 #include "solar_os_native_job_abi.h"
 
 #define RETICULUM_WORKER_STACK_BYTES 16384U
 #define RETICULUM_DEFAULT_PORT 4242U
+
+/* The RRCP share mounts with the Reticulum stack: the worker drives one
+ * Rrcp::Node (spool, sync engine, RNS transport) and maintains the SPEC
+ * §7 status and control files. Step cadence follows the OS power profile:
+ * charging (performance/balanced) drains continuously, battery paces,
+ * low power idles. See the RRCP SPEC and engine/solar_os_rrcp.h. */
+#define RRCP_STATUS_CAPACITY 2048U
+#define RRCP_CTL_CAPACITY 1024U
 
 typedef struct {
     char host[64];
     char radio[32];
     char profile[32];
     uint16_t port;
+    char spool[96];
+    char share[32];
+    char share_dir[96];
+    char node_name[32];
+    char peer[65];
+    char grade[2];
 } worker_configuration_t;
 
 static const solar_os_native_thread_api_v1_t *threads;
@@ -20,8 +36,12 @@ static const solar_os_native_time_api_v1_t *time_api;
 static const solar_os_native_jobs_api_v1_t *jobs;
 static solar_os_native_lookup_fn lookup;
 static const solar_os_native_library_service_api_v1_t *libraries;
+static const solar_os_native_fs_api_v1_t *files;
+static const solar_os_native_power_api_v1_t *power;
 static const reticulum_control_v1_t *control;
+static const reticulum_rrcp_v1_t *rrcp;
 static solar_os_native_handle_t library_lease;
+static solar_os_native_handle_t rrcp_lease;
 static void *worker;
 static worker_configuration_t configuration;
 static atomic_bool ready;
@@ -55,20 +75,178 @@ static bool argument_is(const char *text, const char *word)
     return strlen(text) == size && memcmp(text, word, size) == 0;
 }
 
+static bool flag_argument(char *out, size_t capacity, int argc, char **argv, int *index)
+{
+    return *index + 1 < argc && copy_argument(out, capacity, argv[*index + 1]) &&
+        (*index += 2, true);
+}
+
 static bool parse_arguments(int argc, char **argv, worker_configuration_t *config)
 {
-    *config = (worker_configuration_t){.port = RETICULUM_DEFAULT_PORT};
+    *config = (worker_configuration_t){.port = RETICULUM_DEFAULT_PORT, .grade = "z"};
     if (argc < 1 || !argv) return false;
     int i = argument_is(argv[0], SOLAR_OS_RETICULUM_JOB_NAME) ? 1 : 0;
     if (argc <= i) return false;
     if (!argument_is(argv[i], "lora")) {
         if (!copy_argument(config->host, sizeof(config->host), argv[i++])) return false;
-        if (i < argc && !argument_is(argv[i], "lora") && !parse_port(argv[i++], &config->port)) return false;
+        if (i < argc && !argument_is(argv[i], "lora") &&
+            !argument_is(argv[i], "--spool") && !parse_port(argv[i++], &config->port)) {
+            return false;
+        }
     }
-    if (i == argc) return true;
-    return argc - i == 3 && argument_is(argv[i], "lora") &&
-        copy_argument(config->radio, sizeof(config->radio), argv[i + 1]) &&
-        copy_argument(config->profile, sizeof(config->profile), argv[i + 2]);
+    while (i < argc) {
+        if (argument_is(argv[i], "lora")) {
+            return argc - i == 3 &&
+                copy_argument(config->radio, sizeof(config->radio), argv[i + 1]) &&
+                copy_argument(config->profile, sizeof(config->profile), argv[i + 2]);
+        }
+        if (argument_is(argv[i], "--spool")) {
+            if (!flag_argument(config->spool, sizeof(config->spool), argc, argv, &i)) return false;
+        } else if (argument_is(argv[i], "--share")) {
+            if (!flag_argument(config->share, sizeof(config->share), argc, argv, &i)) return false;
+        } else if (argument_is(argv[i], "--share-dir")) {
+            if (!flag_argument(config->share_dir, sizeof(config->share_dir), argc, argv, &i)) return false;
+        } else if (argument_is(argv[i], "--node-name")) {
+            if (!flag_argument(config->node_name, sizeof(config->node_name), argc, argv, &i)) return false;
+        } else if (argument_is(argv[i], "--peer")) {
+            if (!flag_argument(config->peer, sizeof(config->peer), argc, argv, &i)) return false;
+        } else if (argument_is(argv[i], "--grade")) {
+            if (!flag_argument(config->grade, sizeof(config->grade), argc, argv, &i)) return false;
+        } else {
+            return false;
+        }
+    }
+    if (config->share[0] && !config->spool[0]) {
+        /* The RRCP SPEC §2 canonical spool location. */
+        if (!copy_argument(config->spool, sizeof(config->spool), "/sys/spool/rrcp")) return false;
+    }
+    return true;
+}
+
+/* The spool state holds the out-of-band provisioning pair (RRCP §9.4): the
+ * owner's RNS private key (state/owner-key, 128-hex) for the share owner,
+ * or provisioned caps (state/caps, one token per line) with the owner's
+ * public key (state/owner-pub, 128-hex), plus the shared namespace salt
+ * (state/cap-salt, 64-hex). Absent files mean self-mint. */
+static bool read_state_file(const solar_os_native_fs_api_v1_t *fs, const char *root,
+    const char *name, char *out, size_t capacity)
+{
+    char path[SOLAR_OS_NATIVE_FS_PATH_MAX];
+    if (fs->resolve(root, "state", path, sizeof(path)) != SOLAR_OS_NATIVE_OK) return false;
+    if (fs->join(path, name, path, sizeof(path)) != SOLAR_OS_NATIVE_OK) return false;
+    solar_os_native_fs_metadata_v1_t metadata;
+    if (fs->stat(path, &metadata) != SOLAR_OS_NATIVE_OK ||
+        metadata.type != SOLAR_OS_NATIVE_FS_FILE ||
+        metadata.bytes + 1U > capacity) return false;
+    size_t size = 0;
+    if (fs->read(path, out, capacity - 1U, &size) != SOLAR_OS_NATIVE_OK) return false;
+    out[size] = '\0';
+    while (size && (out[size - 1] == '\n' || out[size - 1] == '\r')) out[--size] = '\0';
+    return size > 0;
+}
+
+static void note_spool(const char *detail)
+{
+    solar_os_job_inspection_v1_t inspection;
+    if (jobs->find(SOLAR_OS_RETICULUM_JOB_NAME, &inspection) == SOLAR_OS_NATIVE_OK) {
+        (void)jobs->note_resource(SOLAR_OS_RETICULUM_JOB_NAME, inspection.status.generation,
+            SOLAR_OS_JOB_RESOURCE_CUSTOM, configuration.spool, detail);
+    }
+}
+
+static bool rrcp_begin(const worker_configuration_t *config)
+{
+    if (!config->share[0] || !config->spool[0] || !config->share_dir[0]) return false;
+    if (libraries->acquire(SOLAR_OS_RETICULUM_PROVIDER_ID, SOLAR_OS_RETICULUM_RRCP_ABI,
+            sizeof(reticulum_rrcp_v1_t), &rrcp_lease, (const void **)&rrcp) != SOLAR_OS_NATIVE_OK) {
+        rrcp = NULL;
+        return false;
+    }
+    if (rrcp) {
+        char salt[65] = {0};
+        char owner_key[129] = {0};
+        char owner_pub[129] = {0};
+        static char caps[2048];
+        caps[0] = '\0';
+        if (files) {
+            (void)read_state_file(files, config->spool, "cap-salt", salt, sizeof(salt));
+            (void)read_state_file(files, config->spool, "owner-key", owner_key, sizeof(owner_key));
+            (void)read_state_file(files, config->spool, "owner-pub", owner_pub, sizeof(owner_pub));
+            (void)read_state_file(files, config->spool, "caps", caps, sizeof(caps));
+        }
+        const solar_os_reticulum_rrcp_config_v1_t rrcp_config = {
+            .spool = config->spool,
+            .share = config->share,
+            .share_root = config->share_dir,
+            .node_name = config->node_name,
+            .peer = config->peer,
+            .max_grade = config->grade,
+            .owner_key_hex = owner_key,
+            .owner_pub_hex = owner_pub,
+            .salt_hex = salt,
+            .caps = caps,
+        };
+        if (rrcp->start(&rrcp_config) != SOLAR_OS_NATIVE_OK) {
+            (void)libraries->release(rrcp_lease);
+            rrcp_lease = 0;
+            rrcp = NULL;
+            return false;
+        }
+        note_spool("RRCP spool");
+        return true;
+    }
+    return false;
+}
+
+static uint32_t rrcp_interval_ms(void)
+{
+    solar_os_native_power_status_v1_t status;
+    if (!power || power->status(&status) != SOLAR_OS_NATIVE_OK) return 1000U;
+    switch (status.effective_profile) {
+    case SOLAR_OS_NATIVE_POWER_PERFORMANCE:
+    case SOLAR_OS_NATIVE_POWER_BALANCED:
+        return 1000U;
+    case SOLAR_OS_NATIVE_POWER_BATTERY:
+        return 10000U;
+    default:
+        return 60000U;
+    }
+}
+
+/* One maintenance pass: consume the SPEC §7.2 control file, run one
+ * daemon iteration, and refresh the SPEC §7.1 status snapshot. File
+ * maintenance degrades silently when the fs service is absent. */
+static void rrcp_maintain(void)
+{
+    static char control_bytes[RRCP_CTL_CAPACITY];
+    static char status_bytes[RRCP_STATUS_CAPACITY];
+    if (files) {
+        char path[SOLAR_OS_NATIVE_FS_PATH_MAX];
+        if (files->resolve("/", "sys/rrcp/ctl", path, sizeof(path)) == SOLAR_OS_NATIVE_OK) {
+            size_t size = 0;
+            if (files->read(path, control_bytes, sizeof(control_bytes) - 1U, &size) ==
+                SOLAR_OS_NATIVE_OK && size) {
+                control_bytes[size] = '\0';
+                char *cursor = control_bytes;
+                while (cursor && *cursor) {
+                    char *line = cursor;
+                    cursor = strchr(cursor, '\n');
+                    if (cursor) *cursor++ = '\0';
+                    if (*line) (void)rrcp->ctl(line);
+                }
+                (void)files->truncate(path, 0);
+            }
+        }
+    }
+    rrcp->step();
+    if (files && rrcp->status(status_bytes, sizeof(status_bytes)) == SOLAR_OS_NATIVE_OK) {
+        char path[SOLAR_OS_NATIVE_FS_PATH_MAX];
+        if (files->resolve("/", "sys/rrcp", path, sizeof(path)) == SOLAR_OS_NATIVE_OK &&
+            files->mkdir(path, false, true) == SOLAR_OS_NATIVE_OK &&
+            files->join(path, "status", path, sizeof(path)) == SOLAR_OS_NATIVE_OK) {
+            (void)files->write(path, status_bytes, strlen(status_bytes), false);
+        }
+    }
 }
 
 static void run_worker(void *arg)
@@ -77,10 +255,20 @@ static void run_worker(void *arg)
     start_result = control->start(config->host, config->port, config->radio, config->profile);
     atomic_store(&ready, true);
     if (start_result != SOLAR_OS_NATIVE_OK) return;
+    const bool spooling = rrcp_begin(config);
+    uint64_t due = 0;
     while (!atomic_load(&stop_requested)) {
         control->step();
+        if (spooling) {
+            const uint64_t now = (uint64_t)time_api->now_us() / 1000U;
+            if (now >= due) {
+                rrcp_maintain();
+                due = now + rrcp_interval_ms();
+            }
+        }
         time_api->sleep_ms(5);
     }
+    if (spooling) (void)rrcp->stop();
     (void)control->stop();
 }
 
@@ -89,6 +277,11 @@ static void stop(void)
     atomic_store(&stop_requested, true);
     if (worker && threads->worker_join(worker)) return;
     worker = NULL;
+    if (rrcp_lease) {
+        (void)libraries->release(rrcp_lease);
+        rrcp_lease = 0;
+        rrcp = NULL;
+    }
     if (library_lease) (void)libraries->release(library_lease);
     library_lease = 0;
     control = NULL;
@@ -100,6 +293,10 @@ static int start(int argc, char **argv)
     if (!parse_arguments(argc, argv, &configuration)) return SOLAR_OS_NATIVE_ERROR_INVALID_ARGUMENT;
     int result = reticulum_open_control(lookup, &libraries, &library_lease, &control);
     if (result != SOLAR_OS_NATIVE_OK) return result;
+    if (configuration.share[0]) {
+        files = solar_os_native_fs_get(lookup, SOLAR_OS_NATIVE_THROUGH(solar_os_native_fs_api_v1_t, replace));
+        power = solar_os_native_power_get(lookup, SOLAR_OS_NATIVE_THROUGH(solar_os_native_power_api_v1_t, status));
+    }
     atomic_store(&ready, false);
     atomic_store(&stop_requested, false);
     const int error = threads->worker_start(&worker, run_worker, &configuration,
