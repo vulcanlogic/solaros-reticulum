@@ -114,6 +114,9 @@ def main() -> None:
             else:
                 target.unlink(missing_ok=True)
         shutil.copytree(OVERLAY, staging, dirs_exist_ok=True)
+        # The provenance README travels with the tree it documents (it also
+        # lists Dacar's pin).
+        shutil.copy2(OVERLAY / "README.solaros.md", staging / "rrcp" / "README.solaros.md")
         output = args.output
         for name in REPOSITORIES:
             if (output / name).exists():
