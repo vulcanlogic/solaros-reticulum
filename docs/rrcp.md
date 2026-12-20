@@ -21,7 +21,7 @@ RRCP jobs (`.rrcp` envelopes) wait in a local spool, drain toward a peer when a 
 
 A step-by-step walkthrough for the common deployment — a folder of documents synced between a SolarOS device and a laptop running the Python `rrcpd` reference daemon — is in [file-sync.md](file-sync.md).
 
-Start the worker with a share:
+Start the worker with a share (the peer/hash and bearer choices — including the discovery-native LoRa case and why TCP currently needs one pointed endpoint — are covered in [file-sync.md](file-sync.md)):
 
 ```text
 job start reticulum example.example 4242 --share notes --share-dir /notes
