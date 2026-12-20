@@ -5,6 +5,7 @@ CPPFLAGS += -I../include -I../engine
 HOST := $(FIRMWARE)/tests/host
 MBEDTLS ?= $(HOME)/.platformio/packages/framework-espidf/components/mbedtls/mbedtls
 RNS := ../vendor/microreticulum
+ESPINC ?= $(HOME)/.platformio/packages/framework-espidf/components/esp_common/include
 RNS_DEFS := -D_GNU_SOURCE -DUSTORE_USE_UNIVERSALFS=1 -DRNS_USE_FS=1 -DRNS_LOG_LEVEL=4 \
 	-DRNS_PERSIST_PATHS=0 -DRNS_PERSIST_KNOWN_DESTINATIONS=0 -DRNS_PERSIST_HASHLIST=0 \
 	-DRNS_RESOURCE_MAX_TRANSFER_SIZE=131072 '-DMBEDTLS_CONFIG_FILE="rns_mbedtls_config.h"'
@@ -43,6 +44,18 @@ $(BUILD_DIR)/lxmf_stamp_test: lxmf_stamp_test.c ../engine/solar_os_lxmf_stamp.c 
 
 $(BUILD_DIR)/worker_test: worker_test.c ../packages/reticulum-worker/worker.c | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(FIRMWARE)/include -pthread $^ -o $@
+
+$(BUILD_DIR)/fake-include/sdkconfig.h:
+	mkdir -p "$(@D)"
+	printf '#pragma once\n' > "$@"
+
+$(BUILD_DIR)/rrcp_fs_test: rrcp_fs_test.cpp $(BUILD_DIR)/fake-include/sdkconfig.h | $(BUILD_DIR)
+	mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=gnu++17 -I$(BUILD_DIR)/fake-include \
+		-I../vendor/rrcp/cpp/src -I../vendor/dacar/cpp/src \
+		-Ihost_stubs -I$(ESPINC) -I$(FIRMWARE)/include \
+		-isystem $(RNS) -isystem $(MBEDTLS)/include \
+		$< -o $@
 
 $(BUILD_DIR)/rns/%.o: $(RNS)/%.c
 	mkdir -p "$(@D)"
