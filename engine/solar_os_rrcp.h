@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstddef>
-#include <filesystem>
 
 #include "esp_err.h"
 #include "reticulum_rrcp.h"
