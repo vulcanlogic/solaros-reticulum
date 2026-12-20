@@ -18,7 +18,7 @@ RNS_OBJS := $(patsubst $(RNS)/%.cpp,$(BUILD_DIR)/rns/%.o,$(filter %.cpp,$(RNS_SR
 HOST_CRYPTO_OBJS := $(addprefix $(BUILD_DIR)/crypto/,md.o sha256.o sha512.o aes.o platform_util.o constant_time.o)
 CURVE_OBJS := $(addprefix $(BUILD_DIR)/ed25519/,fe.o ge.o keypair.o sc.o sha512.o sign.o verify.o)
 
-TESTS := reticulum_hdlc_test reticulum_lora_frame_test lxmf_format_test lxmf_stamp_test rrcp_fs_test rrcp_command_test worker_test
+TESTS := reticulum_hdlc_test reticulum_lora_frame_test lxmf_format_test lxmf_stamp_test rrcp_fs_test rrcp_sync_test rrcp_command_test worker_test
 ifneq ($(wildcard $(MBEDTLS)/library/sha256.c),)
 TESTS += lxmf_sync_test
 endif
@@ -64,6 +64,78 @@ $(BUILD_DIR)/rrcp_command_test: rrcp_command_test.cpp $(BUILD_DIR)/fake-include/
 		-Ihost_stubs -I$(ESPINC) -I$(FIRMWARE)/include -I$(FIRMWARE)/src \
 		-I$(FIRMWARE)/src/services -isystem $(RNS) -isystem $(MBEDTLS)/include \
 		$< -o $@
+
+# The full vendored microReticulum for the sync test, compiled with the
+# sync-test include set (no host_compat force-include, which is
+# Linux-shaped); missing libc shims live in solar_test_platform.cpp.
+RNSYNC_SRCS := $(shell find ../vendor/microreticulum/microReticulum \( -name '*.cpp' -o -name '*.c' \))
+RNSYNC_OBJS := $(patsubst ../vendor/microreticulum/%.cpp,$(BUILD_DIR)/rnsync/%.o,$(filter %.cpp,$(RNSYNC_SRCS))) \
+	$(patsubst ../vendor/microreticulum/%.c,$(BUILD_DIR)/rnsync/%.o,$(filter %.c,$(RNSYNC_SRCS)))
+
+$(BUILD_DIR)/rnsync/%.o: ../vendor/microreticulum/%.cpp
+	mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=gnu++17 -w -D_GNU_SOURCE $(RRCP_TEST_DEFS) '-DMBEDTLS_CONFIG_FILE="rns_mbedtls_config.h"' $(RRCP_TEST_INC) -c $< -o $@
+
+$(BUILD_DIR)/rnsync/%.o: ../vendor/microreticulum/%.c
+	mkdir -p "$(@D)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -w -D_GNU_SOURCE $(RRCP_TEST_DEFS) $(RRCP_TEST_INC) -c $< -o $@
+
+# The RRCP sync integration: the vendored spool/dispatcher/sync engine and
+# Dacar core linked with the SolarOS filesystem seam. Node/Transport stay
+# out of the pulled-in set (their RNS::Link symbols are not referenced).
+# The daemon shell (Node, Transport, Paper, Sneakernet, Provisioning) pulls
+# RNS::Destination/Link symbols the test does not exercise; the sync, spool,
+# dispatcher, auth and codec stack compiles and links standalone.
+RRCP_LIB_SRCS := $(shell find ../vendor/rrcp/cpp/src -name '*.cpp' ! -name 'main.cpp' \
+	! -name 'Node.cpp' ! -name 'Transport.cpp' ! -name 'Sneakernet.cpp' \
+	! -name 'Provisioning.cpp')
+RRCP_LIB_OBJS := $(patsubst ../vendor/rrcp/cpp/src/%.cpp,$(BUILD_DIR)/rrcp/%.o,$(RRCP_LIB_SRCS))
+DACAR_LIB_SRCS := $(shell find ../vendor/dacar/cpp/src/Dacar -name '*.cpp' \
+	! -name 'PosixStore.cpp' ! -name 'RfedCompact.cpp' ! -name 'RnsChallenge.cpp')
+DACAR_LIB_OBJS := $(patsubst ../vendor/dacar/cpp/src/Dacar/%.cpp,$(BUILD_DIR)/dacar/%.o,$(DACAR_LIB_SRCS))
+RRCP_TEST_DEFS := -DSOLAR_OS_RETICULUM_EXTERNAL=1 -DSOLAR_OS_RETICULUM_NATIVE_CRYPTO=1 \
+	-DUSTORE_USE_UNIVERSALFS=1 -DUSTORE_MAX_VALUE_LEN=16384 -DRNS_USE_FS=1 -DRNS_LOG_LEVEL=4 \
+	-DRNS_PERSIST_PATHS=0 -DRNS_PERSIST_KNOWN_DESTINATIONS=0 -DRNS_PERSIST_HASHLIST=0 \
+	-DRNS_RESOURCE_MAX_TRANSFER_SIZE=131072
+RRCP_TEST_INC := -I$(BUILD_DIR)/fake-include -I../vendor/rrcp/cpp/src -I../vendor/dacar/cpp/src \
+	-I../engine -I../include -I../vendor/crypto -Ihost_stubs -I$(ESPINC) -I$(FIRMWARE)/include \
+	-isystem ../vendor/microreticulum -isystem $(MBEDTLS)/include
+
+$(BUILD_DIR)/rrcp/%.o: ../vendor/rrcp/cpp/src/%.cpp
+	mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=gnu++17 -w $(RRCP_TEST_DEFS) $(RRCP_TEST_INC) -c $< -o $@
+
+$(BUILD_DIR)/dacar/%.o: ../vendor/dacar/cpp/src/Dacar/%.cpp
+	mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=gnu++17 -w $(RRCP_TEST_DEFS) $(RRCP_TEST_INC) -c $< -o $@
+
+# Curve objects for the rrcp sync test: same vendor/crypto sources, but
+# without the host_compat force-include (which is Linux-shaped).
+RRCPCURVE_OBJS := $(addprefix $(BUILD_DIR)/rrcp-curve/,fe.o ge.o keypair.o sc.o sha512.o sign.o verify.o)
+
+$(BUILD_DIR)/rrcp-curve/%.o: ../vendor/crypto/ed25519/%.c
+	mkdir -p "$(@D)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -w -D_GNU_SOURCE -I../vendor/crypto -c $< -o $@
+
+$(BUILD_DIR)/rrcp-curve/x25519.o: ../vendor/crypto/x25519/x25519.c
+	mkdir -p "$(@D)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -w -D_GNU_SOURCE -I../vendor/crypto -c $< -o $@
+
+$(BUILD_DIR)/rrcp_sync_test: rrcp_sync_test.cpp $(RRCP_LIB_OBJS) $(DACAR_LIB_OBJS) \
+		$(BUILD_DIR)/rrcp-fs-seam.o $(RNSYNC_OBJS) \
+		$(RRCPCURVE_OBJS) $(BUILD_DIR)/rrcp-curve/x25519.o $(BUILD_DIR)/solar_test_platform.o | \
+		$(BUILD_DIR) $(BUILD_DIR)/fake-include/sdkconfig.h
+	mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=gnu++17 -w $(RRCP_TEST_DEFS) $(RRCP_TEST_INC) \
+		$^ -o $@
+
+$(BUILD_DIR)/rrcp-fs-seam.o: ../engine/solar_os_rrcp_fs.cpp $(BUILD_DIR)/fake-include/sdkconfig.h
+	mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -w $(RRCP_TEST_DEFS) $(RRCP_TEST_INC) -c $< -o $@
+
+$(BUILD_DIR)/solar_test_platform.o: solar_test_platform.cpp $(BUILD_DIR)/fake-include/sdkconfig.h | $(BUILD_DIR)
+	mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=gnu++17 -w -D_GNU_SOURCE -Ihost_stubs -I../engine -I../vendor/rrcp/cpp/src -I$(BUILD_DIR)/fake-include -I$(ESPINC) -I$(FIRMWARE)/include -c $< -o $@
 
 $(BUILD_DIR)/rns/%.o: $(RNS)/%.c
 	mkdir -p "$(@D)"
