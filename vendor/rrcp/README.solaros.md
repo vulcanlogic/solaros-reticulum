@@ -9,7 +9,7 @@ script uses.
 
 | Tree | Revision |
 | --- | --- |
-| RRCP | `2eaa7ac1e6f1532cef866d26cef81b3f1eb0ed67` ([bergie/rrcp](https://github.com/bergie/rrcp), `main`; "RNS 1.6 stamps in cpp") |
+| RRCP | `12b733e5cc90c93ea84ce03247ce4d59f4cde816` ([bergie/rrcp](https://github.com/bergie/rrcp), release 0.4.0, `main`) |
 | Dacar | `7afb8b88537bf9bb81e35c069d634500f1a773ef` ([bergie/dacar](https://github.com/bergie/dacar), `main`; release 1.9.1) |
 
 Both trees are copied verbatim: `cpp/src`, the upstream `CMakeLists.txt` and
@@ -31,13 +31,14 @@ authorization path uses the verifier and engine stack only (`Rrcp/Auth.h`).
 
 | Tree | Licence |
 | --- | --- |
-| RRCP (`cpp/`, `SPEC.md`) | CC0 1.0 Universal (public-domain dedication; stated in `rrcp/SPEC.md` and in each C++ source header) |
+| RRCP implementation (`cpp/`) | EUPL-1.2 (stated in `rrcp/README.md`; as of 0.4.0 the reference implementations are EUPL-1.2 and no longer carry per-file CC0 headers) |
+| RRCP specification (`SPEC.md`) | CC0 1.0 Universal (public-domain dedication) |
 | Dacar (`cpp/`, `SPEC.md`) | EUPL-1.2 (stated in `dacar/README.md`) |
 
-Dacar is a separate, EUPL-1.2-licensed component: it is vendored as its own
-subtree and stays file-level copyleft, which the EUPL permits when the covered
-component is kept apart. RRCP's `cpp/` links it as a library. rrcp's own C++
-sources and the RRCP specification are CC0.
+Both implementations are EUPL-1.2 components: each is vendored as its own
+subtree and stays file-level copyleft, which the EUPL permits when the
+covered component is kept apart; RRCP's C++ port links Dacar as a library.
+The RRCP and Dacar specifications remain CC0.
 
 ## Native verification (host build)
 
