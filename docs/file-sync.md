@@ -180,27 +180,7 @@ job start reticulum <transport node ip> 4242 --share notes --share-dir /notes \
 
 The device boots, the job starts, and the TCP interface keeps retrying on its 2–60 s backoff until the transport node answers — booting before Wi-Fi is up is fine, and the RRCP share mounts with the spool open, syncing as soon as a link forms. Verify after a reboot with `job status` and `reticulum rrcp status`. The same line works for the LoRa form (`job start reticulum lora radio0 <profile> ...`), which is the natural startup case for a writerdeck that lives on a desk.
 
-**On the laptop**, run `rrcpd` under a systemd user unit:
-
-```ini
-# ~/.config/systemd/user/rrcpd.service
-[Unit]
-Description=RRCP sync daemon for the notes share
-After=network-online.target
-
-[Service]
-ExecStart=rrcpd --spool %h/rrcp-work/spool-laptop \
-    --share notes --share-root %h/notes-laptop --node laptop \
-    --identity %h/rrcp-work/laptop.identity --owner-key %h/rrcp-work/owner.identity \
-    --salt <salt-hex> --rns-config %h/rrcp-work/rns-laptop --interval 15
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-```
-
-Then `systemctl --user enable --now rrcpd`. Both ends re-learn paths from announces after any restart, so reboot order does not matter — the sync resumes on the next manifest interval.
+**On the laptop**, run `rrcpd` under your platform's per-user service manager. The upstream [autostart guide](https://github.com/bergie/rrcp/blob/main/docs/autostart.md) walks it in full — a macOS LaunchAgent and a Linux systemd user unit, with the pieces an interactive walkthrough skips: the real executable path inside your pip/venv (launchd and systemd run no shell), log destinations worth creating, restart throttling matched to the daemon's own retry cadence, and `loginctl enable-linger` for headless nodes that must run from boot without a login. Enable it and both ends re-learn paths from announces after any restart, so reboot order does not matter — the sync resumes on the next manifest interval.
 
 ## Sneakernet variant
 
