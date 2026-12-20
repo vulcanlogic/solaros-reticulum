@@ -1,10 +1,10 @@
 /* RRCP engine over the Reticulum library's Reticulum stack.
  *
- * Mounts one Rrcp::Node (spool + dispatcher + sync engine + RNS transport)
- * on the module's Reticulum instance and node identity. All entry points
- * serialize on one mutex: the worker task calls step(), and the shell
- * command surface (P3) calls status() and ctl() from its own task, so
- * both touch the same spool and transport state.
+ * Mounts one Rrcp::Node (spool + dispatcher + per-share sync engines +
+ * RNS transport) on the module's Reticulum instance and node identity.
+ * All entry points serialize on one mutex: the worker task calls step(),
+ * and the shell command surface calls status() and ctl() from its own
+ * task, so both touch the same spool and transport state.
  *
  * see include/reticulum_rrcp.h for the ABI contract. Failures inside the
  * vendored engine throw Rrcp::Error; they are converted here, never
@@ -31,30 +31,16 @@ namespace {
 
 constexpr const char *TAG = "rrcp";
 
-/* The §9 ``cmd=lxm`` handler: grant-sync travels as sealed paper payloads
- * (RRCP SPEC §9) and lands in the same policy state the dispatcher
- * evaluates. The resolver stays off: the paper sender's identity verdict
- * is honest when unknown. */
-void wire_lxm_handler(RNS::Identity &identity, Rrcp::Node &node)
-{
-    /* The dispatcher-shaped accessor mirrors the Python and JavaScript
-     * ports' public dispatcher.policy attribute. */
-    node.dispatcher().handlers()["lxm"] =
-        Rrcp::buildLxmHandler(node.dispatcher().policy(), identity);
-}
-
 pthread_mutex_t engine_lock = PTHREAD_MUTEX_INITIALIZER;
 std::unique_ptr<Rrcp::Node> engine;
 
-/* The share state the node mounted, and the minter used for
- * ctl-triggered envelopes (sync <share>). Node owns its own minter for
- * the jobs it creates; this one shares the same provisioning, so minted
- * grants match. */
-std::string share_name;
-std::string peer_hash;
+/* The mounted share names, and the grade ceiling the node mounted. The
+ * mounts map inside the Node owns the per-share wiring; the engine reads
+ * it through Node::mount(). The sneakernet exchange stays engine-side:
+ * it wraps the spool and dispatcher, not the Node. */
+std::vector<std::string> share_names;
 std::string max_grade;
 std::string media_mount;
-std::unique_ptr<Rrcp::CapMinter> ctl_minter;
 std::unique_ptr<Rrcp::Exchange> media_exchange;
 
 std::vector<std::string> split_lines(const char *text)
@@ -96,21 +82,31 @@ MintMode select_mode(const solar_os_reticulum_rrcp_config_v1_t &config)
     return MintMode::Self;
 }
 
-/* The provisioned tokens for the mounted share: share-labeled tokens win
- * over unlabeled ones (Rrcp/Node.cpp's loading order). */
-std::map<std::string, std::string> provision_tokens(const std::vector<std::string> &values)
+RNS::Bytes derive_owner_public(const char *owner_key_hex)
 {
-    Rrcp::ParsedCaps parsed = Rrcp::parseCaps(values);
-    std::map<std::string, std::string> tokens;
-    const auto labeled = parsed.labeled.find(share_name);
-    if (labeled != parsed.labeled.end()) tokens = labeled->second;
-    for (const auto &entry : parsed.unlabeled) {
-        if (!tokens.count(entry.first)) tokens[entry.first] = entry.second;
+    const Rrcp::Bytes key = parse_hex_field(owner_key_hex, "owner_key_hex");
+    if (key.size() != 64) throw Rrcp::Error("owner_key_hex must be 64 bytes");
+    RNS::Identity owner(false);
+    RNS::Bytes private_key;
+    private_key.assign(key.data(), key.size());
+    if (!owner.load_private_key(private_key)) {
+        throw Rrcp::Error("owner_key_hex does not parse as an RNS identity");
     }
-    return tokens;
+    return owner.get_public_key();
 }
 
-RNS::Bytes derive_owner_public(const char *owner_key_hex);
+/* The `share=<name>` argument of an envelope, or empty. Job lines in the
+ * status snapshot carry it so one queue can hold several shares. */
+std::string job_share(const Rrcp::Envelope &envelope)
+{
+    const auto it = envelope.fields.find("args");
+    if (it == envelope.fields.end()) return "";
+    const size_t start = it->second.find("share=");
+    if (start == std::string::npos) return "";
+    size_t end = it->second.find(' ', start);
+    if (end == std::string::npos) end = it->second.size();
+    return it->second.substr(start + 6, end - start - 6);
+}
 
 /* Load the RRCP node options from the config and the Reticulum identity.
  * Self-mint without a salt generates one and persists it to
@@ -120,10 +116,20 @@ Rrcp::NodeOptions build_options(RNS::Identity &identity,
 {
     Rrcp::NodeOptions options;
     options.spoolRoot = config.spool;
-    options.share = config.share;
-    options.shareRoot = config.share_root;
+    for (size_t index = 0; index < config.share_count; ++index) {
+        const solar_os_reticulum_rrcp_share_v1_t &entry = config.shares[index];
+        Rrcp::ShareConfig share;
+        share.name = entry.share ? entry.share : "";
+        share.root = entry.share_root ? entry.share_root : "";
+        if (share.name.empty() || share.root.empty()) {
+            throw Rrcp::Error("every share needs a slug and a directory");
+        }
+        if (entry.peer && entry.peer[0]) share.peer = entry.peer;
+        options.shares.push_back(share);
+    }
+    if (options.shares.empty()) throw Rrcp::Error("at least one share is required");
     options.nodeName = (config.node_name && config.node_name[0]) ?
-        config.node_name : config.share;
+        config.node_name : options.shares.front().name;
     if (config.peer && config.peer[0]) options.peer = config.peer;
     options.maxGrade = (config.max_grade && config.max_grade[0]) ? config.max_grade : "z";
 
@@ -167,35 +173,6 @@ Rrcp::NodeOptions build_options(RNS::Identity &identity,
     return options;
 }
 
-RNS::Bytes derive_owner_public(const char *owner_key_hex)
-{
-    const Rrcp::Bytes key = parse_hex_field(owner_key_hex, "owner_key_hex");
-    if (key.size() != 64) throw Rrcp::Error("owner_key_hex must be 64 bytes");
-    RNS::Identity owner(false);
-    RNS::Bytes private_key;
-    private_key.assign(key.data(), key.size());
-    if (!owner.load_private_key(private_key)) {
-        throw Rrcp::Error("owner_key_hex does not parse as an RNS identity");
-    }
-    return owner.get_public_key();
-}
-
-/* Build the share minter for ctl-triggered jobs (sync <share>) from the
- * same provisioning the node mounts. */
-Rrcp::CapMinter *build_minter(RNS::Identity &identity, MintMode mode,
-    const Rrcp::NodeOptions &options)
-{
-    if (mode == MintMode::Provision) {
-        return new Rrcp::ProvisionedCaps(
-            Rrcp::ownerHashFromPublicKey(options.ownerPublicKey), options.salt,
-            Rrcp::Bytes(options.ownerPublicKey.begin() + 32, options.ownerPublicKey.end()),
-            Rrcp::bytesFromRns(identity.hash()), options.share,
-            provision_tokens(options.caps));
-    }
-    return new Rrcp::ShareAuthority(options.share, options.ownerPrivateKey,
-        Rrcp::ownerHashFromPublicKey(options.ownerPublicKey), options.salt);
-}
-
 void append_line(std::string &out, const std::string &line)
 {
     out.append(line);
@@ -223,7 +200,7 @@ bool find_job(Rrcp::Spool &spool, const std::string &id, std::string &queue,
 
 esp_err_t solar_os_rrcp_start(const solar_os_reticulum_rrcp_config_v1_t *config)
 {
-    if (!config || !config->spool || !config->share || !config->share_root) {
+    if (!config || !config->spool || !config->shares || config->share_count == 0) {
         return ESP_ERR_INVALID_ARG;
     }
     pthread_mutex_lock(&engine_lock);
@@ -241,34 +218,34 @@ esp_err_t solar_os_rrcp_start(const solar_os_reticulum_rrcp_config_v1_t *config)
     try {
         Rrcp::Bytes salt;
         const Rrcp::NodeOptions options = build_options(*identity, *config, salt);
-        const MintMode mode = select_mode(*config);
-        share_name = options.share;
-        peer_hash = options.peer;
+        share_names.clear();
+        for (const auto &share : options.shares) share_names.push_back(share.name);
         max_grade = options.maxGrade;
-        ctl_minter.reset(build_minter(*identity, mode, options));
         engine.reset(new Rrcp::Node(*identity, *reticulum,
             solar_os_rrcp_filesystem(), options));
-        wire_lxm_handler(*identity, *engine);
+        /* The §9 ``cmd=lxm`` handler rides the dispatcher, bound to the
+         * same policy state the dispatcher evaluates. */
+        engine->dispatcher().handlers()["lxm"] =
+            Rrcp::buildLxmHandler(&engine->policy(), *identity);
         if (config->media && config->media[0]) {
-            media_mount = config->media;
             /* The exchange addresses this node by both its transport
              * destination hash and its identity hash; envelopes from the
              * paper/media bearers self-attest, so no link is needed. */
+            media_mount = config->media;
             media_exchange.reset(new Rrcp::Exchange(
                 engine->spool(), &engine->dispatcher(),
                 {engine->destinationHash(),
                  Rrcp::bytesToHex(Rrcp::bytesFromRns(identity->hash()))},
                 options.maxGrade, -1, -1));
         }
-        SOLAR_OS_LOGI(TAG, "mounted share=%s dest=%s", options.share.c_str(),
+        SOLAR_OS_LOGI(TAG, "mounted %u share(s) dest=%s",
+            (unsigned)options.shares.size(),
             engine->destinationHash().c_str());
     } catch (const std::exception &error) {
         engine.reset();
-        ctl_minter.reset();
-        media_exchange.reset();
-        share_name.clear();
-        peer_hash.clear();
+        share_names.clear();
         max_grade.clear();
+        media_exchange.reset();
         media_mount.clear();
         SOLAR_OS_LOGE(TAG, "start failed: %s", error.what());
         pthread_mutex_unlock(&engine_lock);
@@ -283,11 +260,9 @@ esp_err_t solar_os_rrcp_stop(void)
     pthread_mutex_lock(&engine_lock);
     const bool mounted = engine != nullptr;
     engine.reset();
-    ctl_minter.reset();
-    media_exchange.reset();
-    share_name.clear();
-    peer_hash.clear();
+    share_names.clear();
     max_grade.clear();
+    media_exchange.reset();
     media_mount.clear();
     pthread_mutex_unlock(&engine_lock);
     return mounted ? ESP_OK : ESP_ERR_INVALID_STATE;
@@ -329,18 +304,26 @@ esp_err_t solar_os_rrcp_status(char *buffer, size_t capacity)
             (linked ? "up" : "down") + " max_grade=" + max_grade);
         append_line(text, "dest=" + Rrcp::bytesToHex(Rrcp::bytesFromRns(
             transport.destinationHash())));
+        for (const auto &entry : node->mounts()) {
+            append_line(text, "share=" + entry.first + " peer=" +
+                (entry.second.peer.empty() ? "none" : entry.second.peer));
+        }
         size_t tx_bytes = 0;
         const auto queued = node->spool().jobs("tx");
         for (const auto &job : queued) {
             tx_bytes += job.first.payload.size();
+            const std::string share = job_share(job.first);
             append_line(text, "job=" + job.first.id() + " grade=" + job.first.grade() +
-                " cmd=" + job.first.cmd() + " share=" + share_name +
+                " cmd=" + job.first.cmd() +
+                (share.empty() ? "" : " share=" + share) +
                 " bytes=" + std::to_string(job.first.payload.size()) + " state=queued");
         }
         const auto custody = node->spool().jobs("custody");
         for (const auto &job : custody) {
+            const std::string share = job_share(job.first);
             append_line(text, "job=" + job.first.id() + " grade=" + job.first.grade() +
-                " cmd=" + job.first.cmd() + " share=" + share_name +
+                " cmd=" + job.first.cmd() +
+                (share.empty() ? "" : " share=" + share) +
                 " bytes=" + std::to_string(job.first.payload.size()) + " state=custody");
         }
         append_line(text, "tx_count=" + std::to_string(queued.size()));
@@ -372,22 +355,23 @@ esp_err_t solar_os_rrcp_ctl(const char *line)
             node->runOnce();
         } else if (text.rfind("sync ", 0) == 0) {
             const std::string share = text.substr(5);
-            if (share != share_name || !ctl_minter) {
+            const Rrcp::ShareMount *mount = node->mount(share);
+            if (!mount) {
                 throw Rrcp::Error("unknown share: " + share);
             }
-            const Rrcp::ScanResult scanned = node->engine().scan();
+            const Rrcp::ScanResult scanned = mount->engine->scan();
             const std::string identity_hex = Rrcp::bytesToHex(Rrcp::bytesFromRns(
                 solar_os_reticulum_identity()->hash()));
-            if (!scanned.changed.empty() && !peer_hash.empty()) {
-                const Rrcp::Bytes payload = node->engine().buildPushDelta(scanned.changed);
+            if (!scanned.changed.empty() && !mount->peer.empty()) {
+                const Rrcp::Bytes payload = mount->engine->buildPushDelta(scanned.changed);
                 if (!payload.empty()) {
                     node->spool().enqueue(Rrcp::deltaEnvelope(node->spool(),
-                        *ctl_minter, identity_hex, peer_hash, share_name, payload));
+                        *mount->authority, identity_hex, mount->peer, share, payload));
                 }
             }
-            if (!peer_hash.empty()) {
-                node->spool().enqueue(Rrcp::manifestEnvelope(node->engine(),
-                    *ctl_minter, identity_hex, peer_hash));
+            if (!mount->peer.empty()) {
+                node->spool().enqueue(Rrcp::manifestEnvelope(*mount->engine,
+                    *mount->authority, identity_hex, mount->peer));
             }
         } else if (text.rfind("grade ", 0) == 0) {
             const size_t split = text.find(' ', 6);

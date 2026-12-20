@@ -50,18 +50,27 @@ static int transport_stop(void)
 
 /* The RRCP table the worker mounts when a share is configured. */
 static int rrcp_starts, rrcp_stops, rrcp_steps;
-static char rrcp_share[32], rrcp_share_dir[96], rrcp_peer[65], rrcp_grade[2];
+static char rrcp_shares[4][32], rrcp_share_dirs[4][96], rrcp_share_peers[4][65];
+static unsigned rrcp_share_count;
+static char rrcp_peer[65], rrcp_grade[2];
 static bool rrcp_fail_start;
 
 static int rrcp_start(const solar_os_reticulum_rrcp_config_v1_t *config)
 {
-    assert(config && config->spool && config->share && config->share_root);
+    assert(config && config->spool && config->share_count > 0 && config->shares);
     ++rrcp_starts;
-    if (rrcp_fail_start) return SOLAR_OS_NATIVE_ERROR_FAILED;
-    strncpy(rrcp_share, config->share, sizeof(rrcp_share) - 1);
-    strncpy(rrcp_share_dir, config->share_root, sizeof(rrcp_share_dir) - 1);
+    rrcp_share_count = config->share_count;
+    for (unsigned index = 0; index < config->share_count && index < 4; ++index) {
+        strncpy(rrcp_shares[index], config->shares[index].share,
+            sizeof(rrcp_shares[index]) - 1);
+        strncpy(rrcp_share_dirs[index], config->shares[index].share_root,
+            sizeof(rrcp_share_dirs[index]) - 1);
+        strncpy(rrcp_share_peers[index], config->shares[index].peer,
+            sizeof(rrcp_share_peers[index]) - 1);
+    }
     strncpy(rrcp_peer, config->peer, sizeof(rrcp_peer) - 1);
     strncpy(rrcp_grade, config->max_grade, sizeof(rrcp_grade) - 1);
+    if (rrcp_fail_start) return SOLAR_OS_NATIVE_ERROR_FAILED;
     return SOLAR_OS_NATIVE_OK;
 }
 
@@ -284,11 +293,31 @@ int main(void)
     expected_profile = "";
     assert(job.start(11, shared) == SOLAR_OS_NATIVE_OK && leased);
     time_api_sleep(50);  /* let the worker thread mount the share */
-    assert(rrcp_starts == 1 && !strcmp(rrcp_share, "notes") &&
-        !strcmp(rrcp_share_dir, "/notes") && !strcmp(rrcp_peer, "aa00") &&
+    assert(rrcp_starts == 1 && rrcp_share_count == 1 &&
+        !strcmp(rrcp_shares[0], "notes") && !strcmp(rrcp_share_dirs[0], "/notes") &&
+        rrcp_share_peers[0][0] == '\0' && !strcmp(rrcp_peer, "aa00") &&
         !strcmp(rrcp_grade, "A") && resources == 5);
     job.stop();
     assert(rrcp_stops == 1 && rrcp_release == 1);
+
+    /* Several shares mount into one node: two --share/--share-dir pairs,
+     * one with a per-share peer overriding the global default. */
+    char *multi[] = {"reticulum", "example", "1234",
+        "--share", "notes", "--share-dir", "/notes",
+        "--share", "docs", "--share-dir", "/documents", "--share-peer", "bb11",
+        "--peer", "aa00"};
+    expected_host = multi[1];
+    expected_port = 1234;
+    expected_radio = "";
+    expected_profile = "";
+    assert(job.start(15, multi) == SOLAR_OS_NATIVE_OK && leased);
+    time_api_sleep(50);
+    assert(rrcp_starts == 2 && rrcp_share_count == 2 &&
+        !strcmp(rrcp_shares[1], "docs") && !strcmp(rrcp_share_dirs[1], "/documents") &&
+        !strcmp(rrcp_share_peers[1], "bb11") &&
+        rrcp_share_peers[0][0] == '\0' && !strcmp(rrcp_peer, "aa00") &&
+        resources == 7);
+    job.stop();
 
     /* Manual sync: the control file is still consumed (a ctl verb runs
      * the engine when it arrives), but the timer never steps it. */
@@ -340,6 +369,7 @@ int main(void)
     /* The ctl file is consumed (each line reaches the engine, then the
      * file is truncated) and the status snapshot lands beside it, both
      * under the sandboxed fs service. */
+    const unsigned resources_before_media = resources;
     char sandbox[] = "/tmp/worker-rrcp-fs.XXXXXX";
     assert(mkdtemp(sandbox));
     setenv("SOLAR_FS_STUB_ROOT", sandbox, 1);
@@ -383,6 +413,7 @@ int main(void)
     fclose(status);
     assert(snapshot_size > 0 && strstr(snapshot, "tx_count=0") != NULL);
     job.stop();
+    assert(resources == resources_before_media + 2);
     unsetenv("SOLAR_FS_STUB_ROOT");
 
 }
