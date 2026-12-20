@@ -30,6 +30,7 @@ typedef struct {
     char peer[65];
     char grade[2];
     char media[96];
+    uint8_t sync_manual;
 } worker_configuration_t;
 
 static const solar_os_native_thread_api_v1_t *threads;
@@ -115,6 +116,9 @@ static bool parse_arguments(int argc, char **argv, worker_configuration_t *confi
             if (!flag_argument(config->grade, sizeof(config->grade), argc, argv, &i)) return false;
         } else if (argument_is(argv[i], "--media")) {
             if (!flag_argument(config->media, sizeof(config->media), argc, argv, &i)) return false;
+        } else if (argument_is(argv[i], "--sync-manual")) {
+            config->sync_manual = 1;
+            ++i;
         } else {
             return false;
         }
@@ -219,8 +223,13 @@ static uint32_t rrcp_interval_ms(void)
 
 /* One maintenance pass: consume the SPEC §7.2 control file, run one
  * daemon iteration, and refresh the SPEC §7.1 status snapshot. File
- * maintenance degrades silently when the fs service is absent. */
-static void rrcp_maintain(void)
+ * maintenance degrades silently when the fs service is absent. With
+ * manual sync, the daemon iteration is skipped: the control verbs
+ * (kick, sync) run the engine when they arrive, so a schedule script
+ * or a person paces the sync instead of the timer. Inbound sync needs
+ * no timer either way: arrival dispatch runs from the transport
+ * callbacks. */
+static void rrcp_maintain(bool step_engine)
 {
     static char control_bytes[RRCP_CTL_CAPACITY];
     static char status_bytes[RRCP_STATUS_CAPACITY];
@@ -242,7 +251,7 @@ static void rrcp_maintain(void)
             }
         }
     }
-    rrcp->step();
+    if (step_engine) rrcp->step();
     if (files && rrcp->status(status_bytes, sizeof(status_bytes)) == SOLAR_OS_NATIVE_OK) {
         char path[SOLAR_OS_NATIVE_FS_PATH_MAX];
         if (files->resolve("/", "sys/rrcp", path, sizeof(path)) == SOLAR_OS_NATIVE_OK &&
@@ -266,8 +275,8 @@ static void run_worker(void *arg)
         if (spooling) {
             const uint64_t now = (uint64_t)time_api->now_us() / 1000U;
             if (now >= due) {
-                rrcp_maintain();
-                due = now + rrcp_interval_ms();
+                rrcp_maintain(!config->sync_manual);
+                due = now + (config->sync_manual ? 60000U : rrcp_interval_ms());
             }
         }
         time_api->sleep_ms(5);
