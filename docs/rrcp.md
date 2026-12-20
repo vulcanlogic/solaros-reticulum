@@ -53,7 +53,7 @@ reticulum rrcp cancel 019a4f12
 reticulum rrcp kick
 ```
 
-`reticulum rrcp status` prints the same snapshot as the status file. The verbs reach the engine at once. Both print `no share mounted` when no share is mounted.
+`reticulum rrcp status` prints the same snapshot as the status file. The snapshot carries one `share=<name> peer=<hash|none>` line per mounted share, and each job line names its share. The verbs reach the engine at once. With several shares mounted, `sync <share>` targets one share. An unknown share name fails with a refusal. Both print `no share mounted` when no share is mounted.
 
 ## Provisioning
 

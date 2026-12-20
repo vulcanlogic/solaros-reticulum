@@ -159,6 +159,8 @@ Example output:
 ```text
 link=reticulum state=up max_grade=z
 dest=<the device rrcp transport destination>
+share=notes peer=<the laptop destination hash>
+share=docs peer=none
 tx_count=1 tx_bytes=510 custody_count=0
 job=019a4f15 grade=A cmd=sync-manifest share=notes bytes=510 state=queued
 ```
