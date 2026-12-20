@@ -42,8 +42,12 @@ $(BUILD_DIR)/lxmf_format_test: lxmf_format_test.c ../engine/solar_os_lxmf_format
 $(BUILD_DIR)/lxmf_stamp_test: lxmf_stamp_test.c ../engine/solar_os_lxmf_stamp.c | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(HOST)/model_bundle_stubs -I$(HOST) -I$(FIRMWARE)/src/services $^ -lcrypto -o $@
 
-$(BUILD_DIR)/worker_test: worker_test.c ../packages/reticulum-worker/worker.c | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(FIRMWARE)/include -pthread $^ -o $@
+$(BUILD_DIR)/solar_fs_stub-worker.o: solar_fs_stub.cpp solar_fs_stub.h $(BUILD_DIR)/fake-include/sdkconfig.h | $(BUILD_DIR)
+	mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=gnu++17 -w -Ihost_stubs -I$(BUILD_DIR)/fake-include -I$(ESPINC) -I$(FIRMWARE)/include -c $< -o $@
+
+$(BUILD_DIR)/worker_test: worker_test.c ../packages/reticulum-worker/worker.c $(BUILD_DIR)/solar_fs_stub-worker.o | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) $(CFLAGS) -I$(FIRMWARE)/include -pthread -x c worker_test.c ../packages/reticulum-worker/worker.c -x none $(BUILD_DIR)/solar_fs_stub-worker.o -o $@
 
 $(BUILD_DIR)/fake-include/sdkconfig.h:
 	mkdir -p "$(@D)"

@@ -246,7 +246,7 @@ static void rrcp_maintain(void)
     if (files && rrcp->status(status_bytes, sizeof(status_bytes)) == SOLAR_OS_NATIVE_OK) {
         char path[SOLAR_OS_NATIVE_FS_PATH_MAX];
         if (files->resolve("/", "sys/rrcp", path, sizeof(path)) == SOLAR_OS_NATIVE_OK &&
-            files->mkdir(path, false, true) == SOLAR_OS_NATIVE_OK &&
+            files->mkdir(path, true, true) == SOLAR_OS_NATIVE_OK &&
             files->join(path, "status", path, sizeof(path)) == SOLAR_OS_NATIVE_OK) {
             (void)files->write(path, status_bytes, strlen(status_bytes), false);
         }
