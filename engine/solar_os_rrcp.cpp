@@ -15,6 +15,7 @@
 
 #include "solar_os_reticulum_internal.h"
 
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -34,7 +35,7 @@ std::unique_ptr<Rrcp::Node> engine;
 
 /* The share state the node mounted, and the minter used for
  * ctl-triggered envelopes (sync <share>). Node owns its own minter for
- * the jobs it creates; this one shares the same config data, so minted
+ * the jobs it creates; this one shares the same provisioning, so minted
  * grants match. */
 std::string share_name;
 std::string peer_hash;
@@ -67,29 +68,117 @@ Rrcp::Bytes parse_hex_field(const char *text, const char *name)
     return parsed;
 }
 
-/* Build the share minter from the same config the node mounts. Mint mode
- * holds the owner Ed25519 seed; provision mode replays the provisioned
- * tokens for the share's relations. */
-Rrcp::CapMinter *build_minter(RNS::Identity &identity,
-    const solar_os_reticulum_rrcp_config_v1_t &config, const Rrcp::Bytes &salt)
+/* Provisioning mode: mint from a full RNS owner private key, mint from
+ * this node's own identity (self-mint), or replay provisioned caps. */
+enum class MintMode { OwnerKey, Self, Provision };
+
+MintMode select_mode(const solar_os_reticulum_rrcp_config_v1_t &config)
 {
-    const Rrcp::Bytes owner_public = Rrcp::bytesFromRns(identity.get_public_key());
-    const Rrcp::Bytes owner_hash = Rrcp::ownerHashFromPublicKey(owner_public);
-    if (config.owner_key_hex && config.owner_key_hex[0]) {
-        const Rrcp::Bytes seed = parse_hex_field(config.owner_key_hex, "owner_key_hex");
-        if (seed.size() != 32) throw Rrcp::Error("owner_key_hex must be 32 bytes");
-        return new Rrcp::ShareAuthority(share_name, seed, owner_hash, salt);
+    if (config.owner_key_hex && config.owner_key_hex[0]) return MintMode::OwnerKey;
+    if ((config.caps && config.caps[0]) || (config.owner_pub_hex && config.owner_pub_hex[0])) {
+        return MintMode::Provision;
     }
+    return MintMode::Self;
+}
+
+/* The provisioned tokens for the mounted share: share-labeled tokens win
+ * over unlabeled ones (Rrcp/Node.cpp's loading order). */
+std::map<std::string, std::string> provision_tokens(const std::vector<std::string> &values)
+{
+    Rrcp::ParsedCaps parsed = Rrcp::parseCaps(values);
     std::map<std::string, std::string> tokens;
-    Rrcp::ParsedCaps parsed = Rrcp::parseCaps(split_lines(config.caps));
     const auto labeled = parsed.labeled.find(share_name);
     if (labeled != parsed.labeled.end()) tokens = labeled->second;
     for (const auto &entry : parsed.unlabeled) {
         if (!tokens.count(entry.first)) tokens[entry.first] = entry.second;
     }
-    return new Rrcp::ProvisionedCaps(owner_hash, salt,
-        Rrcp::Bytes(owner_public.begin() + 32, owner_public.end()),
-        Rrcp::bytesFromRns(identity.hash()), share_name, tokens);
+    return tokens;
+}
+
+RNS::Bytes derive_owner_public(const char *owner_key_hex);
+
+/* Load the RRCP node options from the config and the Reticulum identity.
+ * Self-mint without a salt generates one and persists it to
+ * <spool>/state/cap-salt so later restarts share the same namespace. */
+Rrcp::NodeOptions build_options(RNS::Identity &identity,
+    const solar_os_reticulum_rrcp_config_v1_t &config, Rrcp::Bytes &salt)
+{
+    Rrcp::NodeOptions options;
+    options.spoolRoot = config.spool;
+    options.share = config.share;
+    options.shareRoot = config.share_root;
+    options.nodeName = (config.node_name && config.node_name[0]) ?
+        config.node_name : config.share;
+    if (config.peer && config.peer[0]) options.peer = config.peer;
+    options.maxGrade = (config.max_grade && config.max_grade[0]) ? config.max_grade : "z";
+
+    const MintMode mode = select_mode(config);
+    if (mode == MintMode::Provision) {
+        if (!config.owner_pub_hex || !config.owner_pub_hex[0]) {
+            throw Rrcp::Error("provisioned shares require owner_pub_hex");
+        }
+        options.ownerPublicKey = parse_hex_field(config.owner_pub_hex, "owner_pub_hex");
+        if (options.ownerPublicKey.size() != 64) {
+            throw Rrcp::Error("owner_pub_hex must be 64 bytes");
+        }
+        options.caps = split_lines(config.caps);
+        salt = parse_hex_field(config.salt_hex, "salt_hex");
+        if (salt.size() != 32) throw Rrcp::Error("salt_hex must be 32 bytes");
+        return options;
+    }
+
+    options.ownerPublicKey = Rrcp::bytesFromRns(
+        mode == MintMode::OwnerKey ? derive_owner_public(config.owner_key_hex) :
+        identity.get_public_key());
+    if (mode == MintMode::OwnerKey) {
+        const Rrcp::Bytes key = parse_hex_field(config.owner_key_hex, "owner_key_hex");
+        options.ownerPrivateKey = Rrcp::Bytes(key.begin() + 32, key.end());
+    } else {
+        const Rrcp::Bytes full = Rrcp::bytesFromRns(identity.get_private_key());
+        options.ownerPrivateKey = Rrcp::Bytes(full.begin() + 32, full.end());
+    }
+    if (config.salt_hex && config.salt_hex[0]) {
+        salt = parse_hex_field(config.salt_hex, "salt_hex");
+        if (salt.size() != 32) throw Rrcp::Error("salt_hex must be 32 bytes");
+    } else {
+        salt = Rrcp::bytesFromRns(RNS::Cryptography::random(32));
+        const Rrcp::Bytes persisted(Rrcp::bytesToHex(salt).begin(),
+            Rrcp::bytesToHex(salt).end());
+        const std::string state = Rrcp::joinPath(config.spool, "state");
+        solar_os_rrcp_filesystem()->mkdirs(state);
+        solar_os_rrcp_filesystem()->writeFile(
+            Rrcp::joinPath(state, "cap-salt"), persisted);
+    }
+    return options;
+}
+
+RNS::Bytes derive_owner_public(const char *owner_key_hex)
+{
+    const Rrcp::Bytes key = parse_hex_field(owner_key_hex, "owner_key_hex");
+    if (key.size() != 64) throw Rrcp::Error("owner_key_hex must be 64 bytes");
+    RNS::Identity owner(false);
+    RNS::Bytes private_key;
+    private_key.assign(key.data(), key.size());
+    if (!owner.load_private_key(private_key)) {
+        throw Rrcp::Error("owner_key_hex does not parse as an RNS identity");
+    }
+    return owner.get_public_key();
+}
+
+/* Build the share minter for ctl-triggered jobs (sync <share>) from the
+ * same provisioning the node mounts. */
+Rrcp::CapMinter *build_minter(RNS::Identity &identity, MintMode mode,
+    const Rrcp::NodeOptions &options)
+{
+    if (mode == MintMode::Provision) {
+        return new Rrcp::ProvisionedCaps(
+            Rrcp::ownerHashFromPublicKey(options.ownerPublicKey), options.salt,
+            Rrcp::Bytes(options.ownerPublicKey.begin() + 32, options.ownerPublicKey.end()),
+            Rrcp::bytesFromRns(identity.hash()), options.share,
+            provision_tokens(options.caps));
+    }
+    return new Rrcp::ShareAuthority(options.share, options.ownerPrivateKey,
+        Rrcp::ownerHashFromPublicKey(options.ownerPublicKey), options.salt);
 }
 
 void append_line(std::string &out, const std::string &line)
@@ -135,39 +224,13 @@ esp_err_t solar_os_rrcp_start(const solar_os_reticulum_rrcp_config_v1_t *config)
         return ESP_ERR_INVALID_STATE;
     }
     try {
-        Rrcp::NodeOptions options;
-        options.spoolRoot = config->spool;
-        options.share = config->share;
-        options.shareRoot = config->share_root;
-        options.nodeName = (config->node_name && config->node_name[0]) ?
-            config->node_name : config->share;
-        if (config->peer && config->peer[0]) options.peer = config->peer;
-        options.maxGrade = (config->max_grade && config->max_grade[0]) ?
-            config->max_grade : "z";
-
         Rrcp::Bytes salt;
-        if (config->salt_hex && config->salt_hex[0]) {
-            salt = parse_hex_field(config->salt_hex, "salt_hex");
-            if (salt.size() != 32) throw Rrcp::Error("salt_hex must be 32 bytes");
-        }
-        /* The node identity is the share owner: the full 64-byte RNS
-         * public key drives the Dacar issuer hash either way, and mint
-         * mode additionally holds the Ed25519 seed (the private key's
-         * second half). */
-        options.ownerPublicKey = Rrcp::bytesFromRns(identity->get_public_key());
-        options.salt = salt;
-        if (config->owner_key_hex && config->owner_key_hex[0]) {
-            const Rrcp::Bytes seed = parse_hex_field(config->owner_key_hex, "owner_key_hex");
-            if (seed.size() != 32) throw Rrcp::Error("owner_key_hex must be 32 bytes");
-            options.ownerPrivateKey = seed;
-        } else {
-            options.caps = split_lines(config->caps);
-        }
-
+        const Rrcp::NodeOptions options = build_options(*identity, *config, salt);
+        const MintMode mode = select_mode(*config);
         share_name = options.share;
         peer_hash = options.peer;
         max_grade = options.maxGrade;
-        ctl_minter.reset(build_minter(*identity, *config, salt));
+        ctl_minter.reset(build_minter(*identity, mode, options));
         engine.reset(new Rrcp::Node(*identity, *reticulum,
             solar_os_rrcp_filesystem(), options));
         SOLAR_OS_LOGI(TAG, "mounted share=%s dest=%s", options.share.c_str(),

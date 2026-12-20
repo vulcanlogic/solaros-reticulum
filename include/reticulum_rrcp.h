@@ -22,8 +22,12 @@ typedef struct {
     const char *node_name;     /* version-vector node name; empty = share */
     const char *peer;          /* 64-hex peer destination hash; empty = passive */
     const char *max_grade;     /* RRCP §2.2 grade letter; empty = "z" */
-    const char *owner_key_hex; /* 64-hex Ed25519 seed: mint mode; empty = provisioned */
-    const char *salt_hex;      /* 64-hex namespace privacy salt; empty = fail closed */
+    /* Provisioning: exactly one of the two modes below. With neither, the
+     * node mints its own grants as the share owner (self-mint), and an
+     * absent salt is generated once and persisted to <spool>/state/cap-salt. */
+    const char *owner_key_hex; /* 128-hex full RNS private key: mint mode; empty = provision */
+    const char *owner_pub_hex; /* 128-hex full RNS public key: provision mode owner */
+    const char *salt_hex;      /* 64-hex namespace privacy salt; empty = fail closed (except self-mint) */
     const char *caps;          /* newline-separated provisioned cap tokens, or empty */
 } solar_os_reticulum_rrcp_config_v1_t;
 
