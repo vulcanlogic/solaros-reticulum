@@ -138,7 +138,7 @@ job start reticulum <transport node ip> 4242 --share notes --share-dir /notes \
 
 `<transport node ip>` is any Reticulum transport node reachable over TCP. It does not have to be the laptop. Both computers must be routable via that transport node for the sync to work. Its announces carry each end's destination to the other. The `--peer` value is the hash rrcpd printed at start. The device resolves that hash through normal RNS path finding.
 
-Optional flags:
+A second folder mounts with another `--share`/`--share-dir` pair in the same job. Optional flags:
 
 | Flag | Meaning |
 | --- | --- |

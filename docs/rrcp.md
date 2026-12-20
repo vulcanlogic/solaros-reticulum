@@ -31,13 +31,14 @@ Start the worker with a share:
 job start reticulum example.example 4242 --share notes --share-dir /notes
 ```
 
-`--share` is the sync slug. `--share-dir` is the absolute directory to sync. The optional flags are:
+`--share` and `--share-dir` define one mounted share. Repeat the pair to mount several shares. One worker keeps one identity, one transport destination, and one spool. The optional flags are:
 
 | Flag | Meaning |
 | --- | --- |
 | `--spool <path>` | A different spool root. Defaults to `/sys/spool/rrcp`. |
-| `--node-name <name>` | The version-vector node name. Defaults to the share slug. |
-| `--peer <hash>` | The 64-hex destination hash of the remote `rrcp.transport` destination. Without it, the node is passive. It still syncs when a peer connects. |
+| `--node-name <name>` | The version-vector node name. Defaults to the first share slug. |
+| `--peer <hash>` | The 64-hex destination hash of the remote `rrcp.transport` destination, the default for every share. Without it, the node is passive. It still syncs when a peer connects. |
+| `--share-peer <hash>` | A proactive peer for the most recent `--share` only. It overrides `--peer` for that share. |
 | `--grade <letter>` | The outbound ceiling on the RRCP grade scale `0/A/G/W`. Default `z`. |
 | `--media <path>` | The removable-media sneakernet tray, for example `/sdcard/rrcp`. Envelopes load and unload at `<media>/rrcp/in` per SPEC §4.3. The bearer runs on every maintenance pass. |
 
