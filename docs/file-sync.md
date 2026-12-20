@@ -227,6 +227,26 @@ Start the laptop listener first. Give the device its printed destination hash as
 
 The LoRa procedure is the same as the TCP procedure, except the transport line. The laptop uses an RNode interface in `rns-laptop/config`. Radio profiles are mandatory. SolarOS never selects a region silently.
 
+## Battery-frugal operation
+
+The worker task must run in every mode: it is the Reticulum transport for messaging too, not only for sync. The sync cost is the engine iteration on its cadence: 1 second on the performance and balanced power profiles, 10 seconds on battery, 60 seconds on low power. Each iteration scans the share and may dial the peer. On a battery-limited device this poll can dominate the sync cost.
+
+Three levels of pacing exist:
+
+1. **Power profile.** The default. SolarOS selects the cadence. No extra flags.
+2. **Manual sync.** Start the worker with `--sync-manual`. The timer never steps the engine. The control verbs run it when they arrive. Run `reticulum rrcp kick` by hand, or let a schedule run it:
+   ```text
+   schedule add rrcp-kick every 6h run /.shell/rrcp-kick
+   ```
+   where `/.shell/rrcp-kick` contains one line:
+   ```text
+   reticulum rrcp kick
+   ```
+   The worker still checks the control file and refreshes `/sys/rrcp/status` once per minute. On-device apps can write `kick` or `sync notes` into `/sys/rrcp/ctl` at any time.
+3. **Passive node.** Start without `--peer`. The device never dials and never pushes. It syncs only when the peer dials it.
+
+Inbound sync needs no timer in any mode. A peer that dials the device delivers manifests and deltas at arrival, because arrival dispatch runs from the transport callbacks. Only outbound work (scan, dial, drain) waits for a kick. A fully idle device holds its radios down and pays only the one-minute status check.
+
 ## Sneakernet variant
 
 For two computers with no network between them, use a removable-media tray. Give the worker the tray with `--media /sdcard/rrcp`. Run the same tray through the `rrcp-sneakernet` tooling on the laptop (RRCP SPEC §4.3). Envelopes move as files under `<tray>/rrcp/in`. The `delivered/` ledger prevents re-delivery. Custody-flagged jobs return with the compressed custody signal on a later trip. The provisioning pair can travel on the first courier trip.
