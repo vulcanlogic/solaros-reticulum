@@ -290,12 +290,51 @@ int main(void)
     job.stop();
     assert(rrcp_stops == 1 && rrcp_release == 1);
 
+    /* Manual sync: the control file is still consumed (a ctl verb runs
+     * the engine when it arrives), but the timer never steps it. */
+    char manual_sandbox[] = "/tmp/worker-rrcp-manual.XXXXXX";
+    assert(mkdtemp(manual_sandbox));
+    setenv("SOLAR_FS_STUB_ROOT", manual_sandbox, 1);
+    char manual_ctl[512], manual_status[512], manual_spool[512];
+    snprintf(manual_ctl, sizeof(manual_ctl), "%s/sys/rrcp/ctl", manual_sandbox);
+    snprintf(manual_status, sizeof(manual_status), "%s/sys/rrcp/status", manual_sandbox);
+    snprintf(manual_spool, sizeof(manual_spool), "%s/spool", manual_sandbox);
+    assert(mkdir(manual_spool, 0755) == 0 || errno == EEXIST);
+    snprintf(manual_ctl, sizeof(manual_ctl), "%s/sys", manual_sandbox);
+    assert(mkdir(manual_ctl, 0755) == 0 || errno == EEXIST);
+    snprintf(manual_ctl, sizeof(manual_ctl), "%s/sys/rrcp", manual_sandbox);
+    assert(mkdir(manual_ctl, 0755) == 0 || errno == EEXIST);
+    snprintf(manual_ctl, sizeof(manual_ctl), "%s/sys/rrcp/ctl", manual_sandbox);
+    FILE *manual_file = fopen(manual_ctl, "wb");
+    assert(manual_file);
+    fputs("kick\nsync notes\n", manual_file);
+    fclose(manual_file);
+    rrcp_ctl_calls_seen = 0;
+    memset(rrcp_ctl_verbs, 0, sizeof(rrcp_ctl_verbs));
+    rrcp_steps = 0;
+    char *manual[] = {"reticulum", "example", "1234", "--share", "notes",
+        "--share-dir", "/notes", "--spool", manual_spool, "--sync-manual"};
+    expected_host = manual[1];
+    expected_port = 1234;
+    expected_radio = "";
+    expected_profile = "";
+    assert(job.start(10, manual) == SOLAR_OS_NATIVE_OK && leased);
+    time_api_sleep(300);
+    assert(rrcp_ctl_calls_seen >= 2);
+    assert(rrcp_steps == 0);
+    job.stop();
+    unsetenv("SOLAR_FS_STUB_ROOT");
+
     /* A failed RRCP start degrades to messaging-only: the transport still
      * runs, and the table lease is released. */
+    rrcp_starts = 0;
+    rrcp_release = 0;
+    const unsigned resources_before_failcase = resources;
     rrcp_fail_start = true;
     assert(job.start(11, shared) == SOLAR_OS_NATIVE_OK && leased);
     time_api_sleep(50);
-    assert(rrcp_starts == 2 && rrcp_release == 2 && resources == 6);
+    assert(rrcp_starts == 1 && rrcp_release == 1 &&
+        resources == resources_before_failcase + 1);
     job.stop();
     rrcp_fail_start = false;
     /* The ctl file is consumed (each line reaches the engine, then the
