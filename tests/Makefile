@@ -18,7 +18,7 @@ RNS_OBJS := $(patsubst $(RNS)/%.cpp,$(BUILD_DIR)/rns/%.o,$(filter %.cpp,$(RNS_SR
 HOST_CRYPTO_OBJS := $(addprefix $(BUILD_DIR)/crypto/,md.o sha256.o sha512.o aes.o platform_util.o constant_time.o)
 CURVE_OBJS := $(addprefix $(BUILD_DIR)/ed25519/,fe.o ge.o keypair.o sc.o sha512.o sign.o verify.o)
 
-TESTS := reticulum_hdlc_test reticulum_lora_frame_test lxmf_format_test lxmf_stamp_test worker_test
+TESTS := reticulum_hdlc_test reticulum_lora_frame_test lxmf_format_test lxmf_stamp_test rrcp_fs_test rrcp_command_test worker_test
 ifneq ($(wildcard $(MBEDTLS)/library/sha256.c),)
 TESTS += lxmf_sync_test
 endif
@@ -55,6 +55,14 @@ $(BUILD_DIR)/rrcp_fs_test: rrcp_fs_test.cpp $(BUILD_DIR)/fake-include/sdkconfig.
 		-I../vendor/rrcp/cpp/src -I../vendor/dacar/cpp/src \
 		-Ihost_stubs -I$(ESPINC) -I$(FIRMWARE)/include \
 		-isystem $(RNS) -isystem $(MBEDTLS)/include \
+		$< -o $@
+
+$(BUILD_DIR)/rrcp_command_test: rrcp_command_test.cpp $(BUILD_DIR)/fake-include/sdkconfig.h | $(BUILD_DIR)
+	mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=gnu++17 -I$(BUILD_DIR)/fake-include \
+		-I../vendor/rrcp/cpp/src -I../vendor/dacar/cpp/src \
+		-Ihost_stubs -I$(ESPINC) -I$(FIRMWARE)/include -I$(FIRMWARE)/src \
+		-I$(FIRMWARE)/src/services -isystem $(RNS) -isystem $(MBEDTLS)/include \
 		$< -o $@
 
 $(BUILD_DIR)/rns/%.o: $(RNS)/%.c
