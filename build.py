@@ -114,7 +114,8 @@ def build(root, sdk, output):
     remove_noop_relocations(artifact)
     fix(artifact)
     allowed = {"solar_os_native_library_host_v1", "memcpy", "memmove", "memset", "memcmp", "strlen",
-               "gmtime_r", "strftime", "strtol", "isspace", "tolower", "strerror", "time"}
+               "gmtime_r", "strftime", "strtol", "isspace", "tolower", "strerror", "time",
+               "__getreent"}
     verify(artifact, allowed)
     run("strip", "--strip-unneeded", "--remove-section=.got.loc", "--remove-section=.dynamic",
         "--remove-section=.xt.lit", "--remove-section=.xt.prop", "--remove-section=.xtensa.info", artifact)
