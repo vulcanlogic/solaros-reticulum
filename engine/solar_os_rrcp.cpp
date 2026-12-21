@@ -25,7 +25,9 @@
 #include <Rrcp/Node.h>
 #include <Rrcp/Sneakernet.h>
 
+extern "C" {
 #include "solar_os_log.h"
+}
 
 namespace {
 
