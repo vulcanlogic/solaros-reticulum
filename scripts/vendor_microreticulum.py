@@ -26,7 +26,7 @@ OVERLAY = ROOT / "patches" / "microreticulum" / "overlay"
 REPOSITORIES = {
     "microReticulum": (
         "https://github.com/zerokelvin-dev/microReticulum.git",
-        "3087cc741f310443d3cb0cd1fb2e5ba6ca86cfc2",
+        "43b8cc6376ba3478abea6dc1a077f18d57d35b0f",
         [
             ("src/microReticulum.h", "microReticulum.h"),
             ("src/microReticulum/", "microReticulum/"),
@@ -104,6 +104,8 @@ EXCLUDED = [
     "microReticulum/Utilities/heatshrink/greatest.h",
     "microReticulum/Cryptography/CBC.h",
     "microReticulum/Cryptography/CBC.cpp",
+    "microReticulum/Interfaces/LocalInterface.h",
+    "microReticulum/Interfaces/LocalInterface.cpp",
     "microReticulum/Utilities/heatshrink/dec_sm.dot",
     "microReticulum/Utilities/heatshrink/enc_sm.dot",
     "microStore/Adapters/FlashFSFileSystem.h",

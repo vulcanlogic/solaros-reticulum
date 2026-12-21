@@ -9,7 +9,7 @@ every pin the script uses.
 
 | Tree | Revision |
 | --- | --- |
-| microReticulum | `3087cc741f310443d3cb0cd1fb2e5ba6ca86cfc2` ([zerokelvin-dev fork](https://github.com/zerokelvin-dev/microReticulum), branch `solaros-vendor`: upstream 0.5.1 `master` plus the commits below) |
+| microReticulum | `43b8cc6376ba3478abea6dc1a077f18d57d35b0f` ([zerokelvin-dev fork](https://github.com/zerokelvin-dev/microReticulum), branch `main`: upstream 0.5.1 `master` plus the commits below) |
 | microStore | `d5282e6d8849dfd3a2ba9999a5ef403310ed292d` ([zerokelvin-dev fork](https://github.com/zerokelvin-dev/microStore), branch `solaros-vendor`: the same commit as upstream `master`) |
 | MsgPack | `1f552c31b940d6e9063ee17a4b3fa10c47b27169` |
 | ArxContainer | `d6affcd0bc83219b863c20abf7c269214db8db2a` |
@@ -20,17 +20,17 @@ every pin the script uses.
 ## Exclusions
 
 `main.cpp`, `Provisioning`, the TLSF allocator, `greatest.h`, heatshrink's
-Graphviz state diagrams, `CBC` and every microStore adapter except the POSIX
-one. See `EXCLUDED` in the script.
+Graphviz state diagrams, `CBC`, the local shared-instance interface
+(`Interfaces/LocalInterface.*`, POSIX TCP sockets for a host's shared
+instance) and every microStore adapter except the POSIX one. See `EXCLUDED` in the script.
 
 ## Changes on top of upstream
 
-Each fork's `solaros-vendor` branch is upstream `master` plus the commits
-below and nothing else. Every commit is an open pull request upstream; once
-they merge, or upstream settles them another way, the pins move to upstream
-itself.
+microReticulum is maintained on the fork's `main`. At this pin it is upstream
+`master` plus the commits below and the merges that bring them in. The last
+column links the upstream pull request each change comes from.
 
-microReticulum: upstream `5dd9af9c0559271c0efba97ed24cf4d8600c90a6` plus eight commits.
+microReticulum: upstream `5dd9af9c0559271c0efba97ed24cf4d8600c90a6` plus the commits below.
 
 | Fork commit | Change | Upstream |
 | --- | --- | --- |
@@ -42,6 +42,17 @@ microReticulum: upstream `5dd9af9c0559271c0efba97ed24cf4d8600c90a6` plus eight c
 | `cea95e1` | PKCS#7 padding fills every byte with the pad length, as the Python reference does | [#112](https://github.com/attermann/microReticulum/pull/112) |
 | `155180e` | A single-packet request response is passed through as raw msgpack, which LXMF propagation-node collection needs | [#116](https://github.com/attermann/microReticulum/pull/116) |
 | `3087cc7` | `Resource::accept()` rejects an advertisement whose transfer size is zero or larger than one encrypted segment (`Type::Resource::MAX_TRANSFER_SIZE`, which `RNS_RESOURCE_MAX_TRANSFER_SIZE` can lower) before allocating. The receiver sized its parts and hashmap from the claimed size, so one advertisement could make it allocate as much as the sender liked | [#115](https://github.com/attermann/microReticulum/pull/115) |
+| `0c0f74c`…`e18bbc3` | RNS 1.6 proof-of-work stamps, enforced by default as in RNS 1.6.2: announces, path requests and link requests carry stamps, and unstamped or under-stamped ones are dropped. Stamps are mined in the background, at most `RNS_STAMP_BUDGET` ms (50) per loop tick. Without this, RNS 1.6.2 nodes ignore our announces. The stamp store opens before Transport makes its own destinations, and a forwarded path request keeps the requester's stamp; neither changes SolarOS today, which has the store and transport off. By Henri Bergius and Evan450 | [#117](https://github.com/attermann/microReticulum/pull/117) |
+| `099e8cf` | The link watchdog test makes its link unstamped, since it gives the link keys by hand (test only, not vendored) | [#101](https://github.com/attermann/microReticulum/pull/101) |
+| `e02e6ff` | The stamp miner derives link keys through `X25519PrivateKey` instead of calling `Curve25519` directly, so this tree's X25519 overlay covers it | [#117](https://github.com/attermann/microReticulum/pull/117) |
+| `c33883d` | `Resource::get_link()`, as Python's `Resource.link`. By Henri Bergius | [#118](https://github.com/attermann/microReticulum/pull/118) |
+| `fc9286e`…`b10cdc4` | A local shared-instance interface (excluded above), an HDLC framer, and `Reticulum::loop()` pumping interfaces and Transport for shared-instance clients over a snapshot of the interface table. By Henri Bergius | [#119](https://github.com/attermann/microReticulum/pull/119) |
+| `8b6c900` | The path and known-destination stores open on nodes without transport enabled | [#75](https://github.com/attermann/microReticulum/pull/75) |
+| `578fca7` | Interop timeouts long enough to mine RNS 1.6 stamps (test only, not vendored) | — |
+| `1f053dd` | `mine_stamp` hashes through `sha256()` and draws through `random()`. #117's miner calls rweather's `SHA256` and `RNG.rand()` directly, which this tree does not have. Like that version, it steps the stamp as a counter from one random start, which the announce stamp (value 25, about 2^25 candidates) needs on an ESP32 | [#117](https://github.com/attermann/microReticulum/pull/117) |
+| `8d2118f` | Mined announce stamps have their own option, `RNS_PERSIST_STAMPS`, on by default, so they are saved here although known destinations are not | [fork #21](https://github.com/zerokelvin-dev/microReticulum/pull/21) |
+| `0fadcce` | `SHA256Prefix` hashes the announce workblock once per search instead of once per candidate, 2.7x faster on an ESP32-S3. The overlay's `Hashes.cpp` implements it on SolarOS's crypto | [fork #22](https://github.com/zerokelvin-dev/microReticulum/pull/22) |
+| `43b8cc6` | Path and link request stamps, which have a deadline, are mined before announce stamps, which can take many minutes and get one tick in eight | [fork #25](https://github.com/zerokelvin-dev/microReticulum/pull/25) |
 
 microStore: upstream `d5282e6d8849dfd3a2ba9999a5ef403310ed292d` with nothing on top.
 
@@ -95,6 +106,11 @@ copied. Nothing else in this directory differs from the pinned revisions.
   identity is read and written under it, and a relative path does not resolve
   on ESP-IDF for the same reason. Revisit this when microStore #14 merges: it
   takes every path as relative to the adapter's base path.
+- Announces are stamped before they are sent. The first announce of a
+  destination waits for its stamp (cost 25 by default; `Transport::set_stamp_values()`
+  lowers it, at the price of being dropped by peers that enforce the default).
+  Mined announce stamps are saved in `stamps/` under the storage path
+  (`RNS_PERSIST_STAMPS`, on by default) and reused after a restart.
 - Set `RNS_RESOURCE_MAX_TRANSFER_SIZE` to the largest resource segment the
   integration takes. The default, one 16 MiB segment, is more than a small
   device can hold.
