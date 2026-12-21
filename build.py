@@ -75,7 +75,8 @@ def build(root, sdk, output):
     sources.extend(sorted((VENDOR / "microReticulum").rglob("*.cpp")))
     sources.extend(sorted((VENDOR / "microReticulum").rglob("*.c")))
     sources.extend(path for path in sorted(RRCP_VENDOR.rglob("*.cpp"))
-                   if path.name != "main.cpp")
+                   if path.name != "main.cpp"
+                   and path.name != "PosixFs.cpp")
     sources.extend(path for path in sorted((DACAR_VENDOR / "Dacar").glob("*.cpp"))
                    if path.name not in DACAR_EXCLUDED)
     sources.extend(HERE / "vendor/crypto/ed25519" / name for name in (
@@ -112,7 +113,8 @@ def build(root, sdk, output):
     shutil.copyfile(debug, artifact)
     remove_noop_relocations(artifact)
     fix(artifact)
-    allowed = {"solar_os_native_library_host_v1", "memcpy", "memmove", "memset", "memcmp", "strlen"}
+    allowed = {"solar_os_native_library_host_v1", "memcpy", "memmove", "memset", "memcmp", "strlen",
+               "gmtime_r", "strftime", "strtol", "isspace", "tolower", "strerror", "time"}
     verify(artifact, allowed)
     run("strip", "--strip-unneeded", "--remove-section=.got.loc", "--remove-section=.dynamic",
         "--remove-section=.xt.lit", "--remove-section=.xt.prop", "--remove-section=.xtensa.info", artifact)
