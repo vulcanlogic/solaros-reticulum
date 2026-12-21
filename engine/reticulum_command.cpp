@@ -8,6 +8,7 @@
 
 #include "solar_os_reticulum.h"
 #include "solar_os_lxmf.h"
+#include "solar_os_rrcp.h"
 extern "C" {
 #include "solar_os_credentials.h"
 #include "solar_os_memory.h"
@@ -70,6 +71,7 @@ static void reticulum_usage(const reticulum_console_t *io)
     console_writeln(io, "  reticulum lxmf propagation interval <minutes>|off");
     console_writeln(io, "  reticulum lxmf open <destination-hex>");
     console_writeln(io, "  reticulum lxmf identity generate <instance> [--force]");
+    console_writeln(io, "  reticulum rrcp status|kick|sync|grade|cancel");
     console_writeln(
         io, "start: job start reticulum <host> [port] [lora <radio> <profile>]");
     console_writeln(io, "       job start reticulum lora <radio> <profile>");
@@ -435,6 +437,66 @@ static bool reticulum_lxmf(const reticulum_console_t *io, int argc, char **argv)
     return false;
 }
 
+static void rrcp_usage(const reticulum_console_t *io)
+{
+    console_writeln(io, "usage:");
+    console_writeln(io, "  reticulum rrcp status");
+    console_writeln(io, "  reticulum rrcp kick");
+    console_writeln(io, "  reticulum rrcp sync <share>");
+    console_writeln(io, "  reticulum rrcp grade <job-id> <grade>");
+    console_writeln(io, "  reticulum rrcp cancel <job-id>");
+}
+
+static void rrcp_result(const reticulum_console_t *io, const char *operation,
+    esp_err_t error)
+{
+    if (error == ESP_OK) return;
+    if (error == ESP_ERR_INVALID_STATE) {
+        console_printf(io,
+            "reticulum %s: no share mounted (start the worker with --share <name> --share-dir <dir>)\n",
+            operation);
+    } else {
+        reticulum_error(io, operation, error);
+    }
+}
+
+static void reticulum_rrcp(const reticulum_console_t *io, int argc, char **argv)
+{
+    if (argc == 2) {
+        rrcp_usage(io);
+        return;
+    }
+    if (strcmp(argv[2], "status") == 0) {
+        char buffer[2048];
+        rrcp_result(io, "rrcp status", solar_os_rrcp_status(buffer, sizeof(buffer)));
+        if (buffer[0]) io->write(buffer, strlen(buffer), io->user);
+        return;
+    }
+    if (argc == 3 && strcmp(argv[2], "kick") == 0) {
+        rrcp_result(io, "rrcp kick", solar_os_rrcp_ctl("kick"));
+        return;
+    }
+    if (argc == 4 && strcmp(argv[2], "sync") == 0) {
+        char line[96];
+        snprintf(line, sizeof(line), "sync %s", argv[3]);
+        rrcp_result(io, "rrcp sync", solar_os_rrcp_ctl(line));
+        return;
+    }
+    if (argc == 5 && strcmp(argv[2], "grade") == 0) {
+        char line[128];
+        snprintf(line, sizeof(line), "grade %s %s", argv[3], argv[4]);
+        rrcp_result(io, "rrcp grade", solar_os_rrcp_ctl(line));
+        return;
+    }
+    if (argc == 4 && strcmp(argv[2], "cancel") == 0) {
+        char line[96];
+        snprintf(line, sizeof(line), "cancel %s", argv[3]);
+        rrcp_result(io, "rrcp cancel", solar_os_rrcp_ctl(line));
+        return;
+    }
+    rrcp_usage(io);
+}
+
 void solar_os_reticulum_command(const reticulum_console_t *io, int argc, char **argv)
 {
     if (argc == 1) {
@@ -467,6 +529,10 @@ void solar_os_reticulum_command(const reticulum_console_t *io, int argc, char **
     }
     if (argc >= 3 && strcmp(argv[1], "lxmf") == 0 &&
         reticulum_lxmf(io, argc, argv)) {
+        return;
+    }
+    if (argc >= 3 && strcmp(argv[1], "rrcp") == 0) {
+        reticulum_rrcp(io, argc, argv);
         return;
     }
     reticulum_usage(io);

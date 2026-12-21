@@ -177,6 +177,19 @@ uint32_t arc4random(void)
     return value;
 }
 
+/* The RRCP engine logs handler failures through newlib stdio. Only
+ * stderr exists here, and it maps onto the SolarOS log service, which
+ * formats the arguments itself (no stdio internals are imported). */
+int fprintf(FILE *stream, const char *format, ...)
+{
+    if (stream != stderr) return 0;
+    va_list args;
+    va_start(args, format);
+    const int result = logging->vwrite(SOLAR_OS_LOG_LEVEL_WARN, "rrcp", format, args);
+    va_end(args);
+    return result;
+}
+
 /* The linked C++ runtime has a file-backed random_device fallback.
  * Its entropy sources here use getentropy and arc4random. */
 ssize_t read(int fd, void *out, size_t size)

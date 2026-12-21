@@ -26,6 +26,7 @@ extern "C" {
 #include "solar_os_native_client.h"
 #include "solar_os_native_library_abi.h"
 #include "solar_os_native_support.h"
+#include "solar_os_reticulum_internal.h"
 #include "solar_os_reticulum_lora.h"
 #include "solar_os_reticulum_random.h"
 #include "solar_os_reticulum_tcp.h"
@@ -422,6 +423,11 @@ esp_err_t create_instance_locked()
 }
 
 }  // namespace
+
+RNS::Reticulum *solar_os_reticulum_rns(void) { return &reticulum; }
+RNS::Identity *solar_os_reticulum_identity(void) { return &identity; }
+bool solar_os_reticulum_identity_ready(void) { return identity_set; }
+bool solar_os_reticulum_running(void) { return running; }
 
 esp_err_t reticulum_node_register(const solar_os_native_message_provider_api_v1_t *provider,
                                  solar_os_native_handle_t lease)
