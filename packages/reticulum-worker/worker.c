@@ -24,6 +24,7 @@ typedef struct {
     char profile[32];
     uint16_t port;
     char spool[96];
+    char provisioning[96];
     char node_name[32];
     char peer[65];
     char grade[2];
@@ -107,6 +108,8 @@ static bool parse_arguments(int argc, char **argv, worker_configuration_t *confi
         }
         if (argument_is(argv[i], "--spool")) {
             if (!flag_argument(config->spool, sizeof(config->spool), argc, argv, &i)) return false;
+        } else if (argument_is(argv[i], "--rrcp-state")) {
+            if (!flag_argument(config->provisioning, sizeof(config->provisioning), argc, argv, &i)) return false;
         } else if (argument_is(argv[i], "--share")) {
             if (config->share_count >= 4) return false;
             if (!flag_argument(config->share_names[config->share_count],
@@ -145,17 +148,18 @@ static bool parse_arguments(int argc, char **argv, worker_configuration_t *confi
     return true;
 }
 
-/* The spool state holds the out-of-band provisioning pair (RRCP §9.4): the
- * owner's RNS private key (state/owner-key, 128-hex) for the share owner,
- * or provisioned caps (state/caps, one token per line) with the owner's
- * public key (state/owner-pub, 128-hex), plus the shared namespace salt
- * (state/cap-salt, 64-hex). Absent files mean self-mint. */
-static bool read_state_file(const solar_os_native_fs_api_v1_t *fs, const char *root,
+/* The provisioning root holds the out-of-band provisioning pair (RRCP
+ * §9.4): the owner's RNS private key (owner-key, 128-hex) for the share
+ * owner, or provisioned caps (caps, one token per line) with the owner's
+ * public key (owner-pub, 128-hex), plus the shared namespace salt
+ * (cap-salt, 64-hex). Absent files mean self-mint. The files sit in the
+ * resolved provisioning root, not the spool: private key material must
+ * never ride a removable share volume. */
+static bool read_state_file(const solar_os_native_fs_api_v1_t *fs, const char *dir,
     const char *name, char *out, size_t capacity)
 {
     char path[SOLAR_OS_NATIVE_FS_PATH_MAX];
-    if (fs->resolve(root, "state", path, sizeof(path)) != SOLAR_OS_NATIVE_OK) return false;
-    if (fs->join(path, name, path, sizeof(path)) != SOLAR_OS_NATIVE_OK) return false;
+    if (fs->resolve(dir, name, path, sizeof(path)) != SOLAR_OS_NATIVE_OK) return false;
     solar_os_native_fs_metadata_v1_t metadata;
     if (fs->stat(path, &metadata) != SOLAR_OS_NATIVE_OK ||
         metadata.type != SOLAR_OS_NATIVE_FS_FILE ||
@@ -167,13 +171,35 @@ static bool read_state_file(const solar_os_native_fs_api_v1_t *fs, const char *r
     return size > 0;
 }
 
-static void note_spool(const char *detail)
+static void note_path(const char *path, const char *detail)
 {
     solar_os_job_inspection_v1_t inspection;
     if (jobs->find(SOLAR_OS_RETICULUM_JOB_NAME, &inspection) == SOLAR_OS_NATIVE_OK) {
         (void)jobs->note_resource(SOLAR_OS_RETICULUM_JOB_NAME, inspection.status.generation,
-            SOLAR_OS_JOB_RESOURCE_CUSTOM, configuration.spool, detail);
+            SOLAR_OS_JOB_RESOURCE_CUSTOM, path, detail);
     }
+}
+
+static void note_spool(const char *detail)
+{
+    note_path(configuration.spool, detail);
+}
+
+/* Resolve the provisioning root for this mount. The explicit --rrcp-state
+ * flag wins. Otherwise private key material lands on internal flash when
+ * the /flash volume is mounted; boards without it keep the RRCP spool
+ * layout (<spool>/state) and the caller records the warning. */
+static bool resolve_provisioning(const solar_os_native_fs_api_v1_t *fs,
+    const worker_configuration_t *config, char *out, size_t capacity, bool *warned)
+{
+    *warned = false;
+    if (config->provisioning[0]) return copy_argument(out, capacity, config->provisioning);
+    solar_os_native_fs_metadata_v1_t metadata;
+    if (fs->stat("/flash", &metadata) == SOLAR_OS_NATIVE_OK &&
+        metadata.type == SOLAR_OS_NATIVE_FS_DIRECTORY &&
+        copy_argument(out, capacity, "/flash/reticulum/rrcp")) return true;
+    *warned = true;
+    return fs->resolve(config->spool, "state", out, capacity) == SOLAR_OS_NATIVE_OK;
 }
 
 static bool rrcp_begin(const worker_configuration_t *config)
@@ -190,11 +216,20 @@ static bool rrcp_begin(const worker_configuration_t *config)
         char owner_pub[129] = {0};
         static char caps[2048];
         caps[0] = '\0';
+        char state_dir[SOLAR_OS_NATIVE_FS_PATH_MAX] = {0};
+        bool warned = false;
         if (files) {
-            (void)read_state_file(files, config->spool, "cap-salt", salt, sizeof(salt));
-            (void)read_state_file(files, config->spool, "owner-key", owner_key, sizeof(owner_key));
-            (void)read_state_file(files, config->spool, "owner-pub", owner_pub, sizeof(owner_pub));
-            (void)read_state_file(files, config->spool, "caps", caps, sizeof(caps));
+            if (!resolve_provisioning(files, config, state_dir, sizeof(state_dir), &warned)) {
+                state_dir[0] = '\0';
+            }
+        } else if (config->provisioning[0]) {
+            (void)copy_argument(state_dir, sizeof(state_dir), config->provisioning);
+        }
+        if (files && state_dir[0]) {
+            (void)read_state_file(files, state_dir, "cap-salt", salt, sizeof(salt));
+            (void)read_state_file(files, state_dir, "owner-key", owner_key, sizeof(owner_key));
+            (void)read_state_file(files, state_dir, "owner-pub", owner_pub, sizeof(owner_pub));
+            (void)read_state_file(files, state_dir, "caps", caps, sizeof(caps));
         }
         solar_os_reticulum_rrcp_share_v1_t shares[4];
         for (unsigned index = 0; index < config->share_count; ++index) {
@@ -216,6 +251,7 @@ static bool rrcp_begin(const worker_configuration_t *config)
             .salt_hex = salt,
             .caps = caps,
             .media = config->media,
+            .provisioning = state_dir,
         };
         if (rrcp->start(&rrcp_config) != SOLAR_OS_NATIVE_OK) {
             (void)libraries->release(rrcp_lease);
@@ -224,6 +260,7 @@ static bool rrcp_begin(const worker_configuration_t *config)
             return false;
         }
         note_spool("RRCP spool");
+        if (warned) note_path(state_dir, "RRCP provisioning on the default volume");
         return true;
     }
     return false;

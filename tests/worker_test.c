@@ -53,6 +53,7 @@ static int rrcp_starts, rrcp_stops, rrcp_steps;
 static char rrcp_shares[4][32], rrcp_share_dirs[4][96], rrcp_share_peers[4][65];
 static unsigned rrcp_share_count;
 static char rrcp_peer[65], rrcp_grade[2];
+static char rrcp_provisioning[128], rrcp_salt_hex[65];
 static bool rrcp_fail_start;
 
 static int rrcp_start(const solar_os_reticulum_rrcp_config_v1_t *config)
@@ -70,6 +71,10 @@ static int rrcp_start(const solar_os_reticulum_rrcp_config_v1_t *config)
     }
     strncpy(rrcp_peer, config->peer, sizeof(rrcp_peer) - 1);
     strncpy(rrcp_grade, config->max_grade, sizeof(rrcp_grade) - 1);
+    strncpy(rrcp_provisioning, config->provisioning ? config->provisioning : "",
+        sizeof(rrcp_provisioning) - 1);
+    strncpy(rrcp_salt_hex, config->salt_hex ? config->salt_hex : "",
+        sizeof(rrcp_salt_hex) - 1);
     if (rrcp_fail_start) return SOLAR_OS_NATIVE_ERROR_FAILED;
     return SOLAR_OS_NATIVE_OK;
 }
@@ -296,7 +301,7 @@ int main(void)
     assert(rrcp_starts == 1 && rrcp_share_count == 1 &&
         !strcmp(rrcp_shares[0], "notes") && !strcmp(rrcp_share_dirs[0], "/notes") &&
         rrcp_share_peers[0][0] == '\0' && !strcmp(rrcp_peer, "aa00") &&
-        !strcmp(rrcp_grade, "A") && resources == 5);
+        !strcmp(rrcp_grade, "A") && resources == 6);
     job.stop();
     assert(rrcp_stops == 1 && rrcp_release == 1);
 
@@ -316,7 +321,7 @@ int main(void)
         !strcmp(rrcp_shares[1], "docs") && !strcmp(rrcp_share_dirs[1], "/documents") &&
         !strcmp(rrcp_share_peers[1], "bb11") &&
         rrcp_share_peers[0][0] == '\0' && !strcmp(rrcp_peer, "aa00") &&
-        resources == 7);
+        resources == 9);
     job.stop();
 
     /* Manual sync: the control file is still consumed (a ctl verb runs
@@ -398,6 +403,11 @@ int main(void)
     expected_profile = "";
     assert(job.start(9, media) == SOLAR_OS_NATIVE_OK && leased);
     time_api_sleep(300);
+    /* No /flash volume in this sandbox: provisioning falls back to the
+     * RRCP spool layout (<spool>/state). */
+    char spool_state[512];
+    snprintf(spool_state, sizeof(spool_state), "%s/state", spool_path);
+    assert(!strcmp(rrcp_provisioning, spool_state));
     assert(rrcp_ctl_verbs[0][0] && !strcmp(rrcp_ctl_verbs[0], "kick"));
     assert(rrcp_ctl_verbs[1][0] && !strcmp(rrcp_ctl_verbs[1], "sync notes"));
     ctl = fopen(ctl_path, "rb");
@@ -413,7 +423,46 @@ int main(void)
     fclose(status);
     assert(snapshot_size > 0 && strstr(snapshot, "tx_count=0") != NULL);
     job.stop();
-    assert(resources == resources_before_media + 2);
+    /* The fallback also warns: the provisioning material sits on the
+     * default volume next to the spool. */
+    assert(resources == resources_before_media + 3);
+
+    /* Private key material defaults to internal flash when the /flash
+     * volume exists, and the provisioning files there reach the engine. */
+    char flash_dir[512], default_prov[512], salt_path[512];
+    snprintf(flash_dir, sizeof(flash_dir), "%s/flash", sandbox);
+    snprintf(default_prov, sizeof(default_prov), "%s/flash/reticulum/rrcp", sandbox);
+    snprintf(salt_path, sizeof(salt_path), "%s/cap-salt", default_prov);
+    assert(mkdir(flash_dir, 0755) == 0 || errno == EEXIST);
+    snprintf(flash_dir, sizeof(flash_dir), "%s/flash/reticulum", sandbox);
+    assert(mkdir(flash_dir, 0755) == 0 || errno == EEXIST);
+    assert(mkdir(default_prov, 0755) == 0 || errno == EEXIST);
+    FILE *salt = fopen(salt_path, "wb");
+    assert(salt);
+    fputs("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", salt);
+    fclose(salt);
+    rrcp_provisioning[0] = '\0';
+    rrcp_salt_hex[0] = '\0';
+    assert(job.start(9, media) == SOLAR_OS_NATIVE_OK && leased);
+    time_api_sleep(300);
+    assert(!strcmp(rrcp_provisioning, "/flash/reticulum/rrcp"));
+    assert(!strcmp(rrcp_salt_hex,
+        "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"));
+    job.stop();
+
+    /* An explicit --rrcp-state root wins over the internal-flash default. */
+    char explicit_prov[512];
+    snprintf(explicit_prov, sizeof(explicit_prov), "%s/volvelle-host", sandbox);
+    assert(mkdir(explicit_prov, 0755) == 0 || errno == EEXIST);
+    char *pinned[] = {"reticulum", "example", "1234", "--share", "notes",
+        "--share-dir", "/notes", "--spool", spool_path, "--rrcp-state", explicit_prov};
+    rrcp_provisioning[0] = '\0';
+    rrcp_salt_hex[0] = '\0';
+    assert(job.start(11, pinned) == SOLAR_OS_NATIVE_OK && leased);
+    time_api_sleep(300);
+    assert(!strcmp(rrcp_provisioning, explicit_prov));
+    assert(rrcp_salt_hex[0] == '\0');
+    job.stop();
     unsetenv("SOLAR_FS_STUB_ROOT");
 
 }
