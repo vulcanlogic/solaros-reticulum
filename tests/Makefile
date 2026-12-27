@@ -91,7 +91,8 @@ $(BUILD_DIR)/rnsync/%.o: ../vendor/microreticulum/%.c
 # RNS::Destination/Link symbols the test does not exercise; the sync, spool,
 # dispatcher, auth and codec stack compiles and links standalone.
 RRCP_LIB_SRCS := $(shell find ../vendor/rrcp/cpp/src -name '*.cpp' ! -name 'main.cpp' \
-	! -name 'Node.cpp' ! -name 'Transport.cpp' ! -name 'Provisioning.cpp')
+	! -name 'Node.cpp' ! -name 'Transport.cpp' ! -name 'Provisioning.cpp' \
+	! -name 'PosixFs.cpp')
 RRCP_LIB_OBJS := $(patsubst ../vendor/rrcp/cpp/src/%.cpp,$(BUILD_DIR)/rrcp/%.o,$(RRCP_LIB_SRCS))
 DACAR_LIB_SRCS := $(shell find ../vendor/dacar/cpp/src/Dacar -name '*.cpp' \
 	! -name 'PosixStore.cpp' ! -name 'RfedCompact.cpp' ! -name 'RnsChallenge.cpp')
