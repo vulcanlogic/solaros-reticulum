@@ -178,3 +178,10 @@ std::string joinPath(const std::string &base, const std::string &leaf)
 }
 
 } // namespace Rrcp
+
+std::string solar_os_rrcp_provisioning_root(
+    const solar_os_reticulum_rrcp_config_v1_t &config)
+{
+    if (config.provisioning && config.provisioning[0]) return config.provisioning;
+    return Rrcp::joinPath(config.spool ? config.spool : "", "state");
+}

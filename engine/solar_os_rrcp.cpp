@@ -43,6 +43,7 @@ std::unique_ptr<Rrcp::Node> engine;
 std::vector<std::string> share_names;
 std::string max_grade;
 std::string media_mount;
+std::string provisioning_root;
 std::unique_ptr<Rrcp::Exchange> media_exchange;
 
 std::vector<std::string> split_lines(const char *text)
@@ -111,8 +112,9 @@ std::string job_share(const Rrcp::Envelope &envelope)
 }
 
 /* Load the RRCP node options from the config and the Reticulum identity.
- * Self-mint without a salt generates one and persists it to
- * <spool>/state/cap-salt so later restarts share the same namespace. */
+ * Self-mint without a salt generates one and persists it to the
+ * provisioning root's cap-salt file (the explicit config root, or
+ * <spool>/state) so later restarts share the same namespace. */
 Rrcp::NodeOptions build_options(RNS::Identity &identity,
     const solar_os_reticulum_rrcp_config_v1_t &config, Rrcp::Bytes &salt)
 {
@@ -167,7 +169,7 @@ Rrcp::NodeOptions build_options(RNS::Identity &identity,
         salt = Rrcp::bytesFromRns(RNS::Cryptography::random(32));
         const Rrcp::Bytes persisted(Rrcp::bytesToHex(salt).begin(),
             Rrcp::bytesToHex(salt).end());
-        const std::string state = Rrcp::joinPath(config.spool, "state");
+        const std::string state = solar_os_rrcp_provisioning_root(config);
         solar_os_rrcp_filesystem()->mkdirs(state);
         solar_os_rrcp_filesystem()->writeFile(
             Rrcp::joinPath(state, "cap-salt"), persisted);
@@ -223,6 +225,7 @@ esp_err_t solar_os_rrcp_start(const solar_os_reticulum_rrcp_config_v1_t *config)
         share_names.clear();
         for (const auto &share : options.shares) share_names.push_back(share.name);
         max_grade = options.maxGrade;
+        provisioning_root = solar_os_rrcp_provisioning_root(*config);
         engine.reset(new Rrcp::Node(*identity, *reticulum,
             solar_os_rrcp_filesystem(), options));
         /* The §9 ``cmd=lxm`` handler rides the dispatcher, bound to the
@@ -247,6 +250,7 @@ esp_err_t solar_os_rrcp_start(const solar_os_reticulum_rrcp_config_v1_t *config)
         engine.reset();
         share_names.clear();
         max_grade.clear();
+        provisioning_root.clear();
         media_exchange.reset();
         media_mount.clear();
         SOLAR_OS_LOGE(TAG, "start failed: %s", error.what());
@@ -264,6 +268,7 @@ esp_err_t solar_os_rrcp_stop(void)
     engine.reset();
     share_names.clear();
     max_grade.clear();
+    provisioning_root.clear();
     media_exchange.reset();
     media_mount.clear();
     pthread_mutex_unlock(&engine_lock);
@@ -306,6 +311,7 @@ esp_err_t solar_os_rrcp_status(char *buffer, size_t capacity)
             (linked ? "up" : "down") + " max_grade=" + max_grade);
         append_line(text, "dest=" + Rrcp::bytesToHex(Rrcp::bytesFromRns(
             transport.destinationHash())));
+        append_line(text, "provisioning=" + provisioning_root);
         for (const auto &entry : node->mounts()) {
             append_line(text, "share=" + entry.first + " peer=" +
                 (entry.second.peer.empty() ? "none" : entry.second.peer));

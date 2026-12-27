@@ -71,6 +71,19 @@ int main()
     } catch (const Rrcp::Error &) {
     }
 
+    /* The provisioning root: the explicit config root wins; otherwise the
+     * RRCP spool layout applies (<spool>/state). */
+    solar_os_reticulum_rrcp_config_v1_t config{};
+    config.spool = "/sys/spool/rrcp";
+    assert(solar_os_rrcp_provisioning_root(config) == "/sys/spool/rrcp/state");
+    const char pinned[] = "/flash/volvelle/host/rrcp";
+    config.provisioning = pinned;
+    assert(solar_os_rrcp_provisioning_root(config) == pinned);
+    config.spool = NULL;
+    assert(solar_os_rrcp_provisioning_root(config) == pinned);
+    config.provisioning = NULL;
+    assert(solar_os_rrcp_provisioning_root(config) == "state");
+
     (void)system(("rm -rf " + root).c_str());
     printf("rrcp_fs_test passed\n");
     return 0;

@@ -11,7 +11,8 @@
  *
  * Every function must be called after the Reticulum worker has started
  * (job start reticulum); start() fails otherwise. The config strings are
- * borrowed for the duration of the call, never retained. */
+ * borrowed for the duration of the call; the engine copies what it
+ * stores (the provisioning root in the status snapshot). */
 
 #define SOLAR_OS_RETICULUM_RRCP_ABI 0x52524350U /* "RRCP" */
 
@@ -44,6 +45,12 @@ typedef struct {
      * tray, e.g. /sdcard/rrcp — envelopes are unloaded from and loaded onto
      * <media>/in. Empty disables the bearer. */
     const char *media;
+    /* Provisioning root: where the out-of-band provisioning pair lives
+     * (owner-key, owner-pub, caps, cap-salt). Empty keeps the RRCP spool
+     * layout (<spool>/state). A caller with a removable default volume
+     * pins this to internal flash, so private key material never rides
+     * the share volume. */
+    const char *provisioning;
 } solar_os_reticulum_rrcp_config_v1_t;
 
 typedef struct {
