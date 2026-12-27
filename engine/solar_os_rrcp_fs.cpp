@@ -165,15 +165,16 @@ Rrcp::FileSystem *solar_os_rrcp_filesystem(void)
 }
 
 /* The path helper from Rrcp/Fs.h: defined in upstream PosixFs.cpp, which
- * the SolarOS build does not compile (the seam replaces it). */
+ * the SolarOS build does not compile (the seam replaces it). Semantics per
+ * Fs.h: empty components are skipped, and the result never double-slashes. */
 namespace Rrcp {
 
 std::string joinPath(const std::string &base, const std::string &leaf)
 {
-    std::string joined = base;
-    if (!joined.empty() && joined.back() != '/') joined.push_back('/');
-    joined += leaf;
-    return joined;
+    if (base.empty()) return leaf;
+    if (leaf.empty()) return base;
+    if (base.back() == '/') return base + leaf;
+    return base + "/" + leaf;
 }
 
 } // namespace Rrcp
