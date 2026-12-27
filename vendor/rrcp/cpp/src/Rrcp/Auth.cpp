@@ -10,6 +10,7 @@
 
 #include "Base64.h"
 #include "Bytes.h"
+#include "Content.h"
 #include "Sha256.h"
 
 #include <microReticulum/Cryptography/Ed25519.h>
@@ -63,6 +64,29 @@ namespace Rrcp {
 		return std::string(SYNC_OBJECT_PREFIX) + ":" + share;
 	}
 
+	std::string contentCollection(const std::map<std::string, std::string>& args) {
+		// precedence: explicit collection= arg, then the slot naming
+		// convention, then a content-fetch kind mapping, else feeds
+		auto collection = args.find("collection");
+		if (collection != args.end() && !collection->second.empty()) {
+			return collection->second;
+		}
+		auto slot = args.find("slot");
+		const std::string value = slot != args.end() ? slot->second : "";
+		if (value.rfind("feed-", 0) == 0) {
+			return "feeds";
+		}
+		if (value == "weather" || value.rfind("tides-", 0) == 0) {
+			return "weather";
+		}
+		auto kind = args.find("kind");
+		const char* byKind = kindCollection(kind != args.end() ? kind->second : "");
+		if (byKind != nullptr) {
+			return byKind;
+		}
+		return "feeds";
+	}
+
 	Bytes ownerHashFromPublicKey(const Bytes& publicKey) {
 		if (publicKey.size() != 64) {
 			throw Error(
@@ -81,6 +105,21 @@ namespace Rrcp {
 	) {
 		if (isInfrastructureCommand(cmd)) {
 			return AuthRequirement::None;
+		}
+		if (cmd == "content-sync") {
+			out.objectId = std::string(CONTENT_OBJECT_PREFIX) + ":" + contentCollection(args);
+			out.relation = RELATION_WRITE;
+			return AuthRequirement::Required;
+		}
+		if (cmd == "content-pull") {
+			out.objectId = std::string(CONTENT_OBJECT_PREFIX) + ":" + contentCollection(args);
+			out.relation = RELATION_READ;
+			return AuthRequirement::Required;
+		}
+		if (cmd == "content-fetch") {
+			out.objectId = std::string(CONTENT_OBJECT_PREFIX) + ":" + contentCollection(args);
+			out.relation = RELATION_EXECUTE;
+			return AuthRequirement::Required;
 		}
 		const char* relation = requiredRelation(cmd);
 		if (relation != nullptr) {
@@ -404,7 +443,7 @@ namespace Rrcp {
 	std::string ProvisionedCaps::grant(const std::string& relation) {
 		auto token = _tokens.find(relation);
 		if (token == _tokens.end()) {
-			throw Error("no provisioned " + relation + " cap for this node");
+			throw MissingCapError("no provisioned " + relation + " cap for this node");
 		}
 		return token->second;
 	}

@@ -130,7 +130,26 @@ namespace Rrcp {
 	RNS::Link Transport::connect(const RNS::Bytes& destinationHash, double timeout) {
 		RNS::Identity remote = RNS::Identity::recall(destinationHash);
 		if (!remote) {
-			throw Error("no announced identity known for " + destinationHash.toHex());
+			// Behind a transport hop (boundary-mode uplinks) peer announces
+			// do not propagate to leaf clients — but path requests do, and
+			// the path response carries the announce data. Ask the network
+			// instead of waiting for an announce that never comes; the
+			// next cycle's recall then succeeds.
+			throw Error(
+				"no announced identity known for " + destinationHash.toHex() +
+				" (" + requestPathThrottled(destinationHash) + ")"
+			);
+		}
+		// A recalled identity with an expired path: microReticulum's
+		// Link::initiate() sends the link request without checking path
+		// existence and never requests a path, so the dial would time out
+		// every cycle without ever asking the network. Ask; the next
+		// cycle dials over the resolved path.
+		if (!RNS::Transport::has_path(destinationHash)) {
+			throw Error(
+				"path to peer " + destinationHash.toHex() +
+				" expired (" + requestPathThrottled(destinationHash) + ")"
+			);
 		}
 		RNS::Destination destination(
 			remote,
@@ -358,6 +377,7 @@ namespace Rrcp {
 				}
 			}
 			std::vector<std::string> sent;
+			uint32_t aSent = 0;
 			for (const auto& job : _spool->jobs("tx")) {
 				const Envelope& envelope = job.first;
 				const std::string& path = job.second;
@@ -365,6 +385,11 @@ namespace Rrcp {
 					continue;
 				}
 				if (!isGradeEligible(envelope.grade(), _maxGrade)) {
+					continue;
+				}
+				// Drain fairness: grade-A is capped per pass (see
+				// drainBudgetAllows) so the pass reaches grade G.
+				if (!drainBudgetAllows(envelope.grade(), aSent)) {
 					continue;
 				}
 				RNS::Bytes data = toRns(_spool->fs()->readFile(path));
@@ -375,6 +400,9 @@ namespace Rrcp {
 					RNS::Bytes ack = requestExec(link, data, timeout);
 					if (!ack || !startsWith(ack, "accepted:")) {
 						continue;
+					}
+					if (envelope.grade() == "A") {
+						aSent += 1;
 					}
 					// the synchronous request ack is itself the acceptance
 					// (§4.1); no custody copy needed regardless of flags
@@ -420,8 +448,27 @@ namespace Rrcp {
 		return _spool->retryStaleCustody(timeNow(), timeout != 0 ? timeout : _custodyRetry);
 	}
 
+	std::string Transport::requestPathThrottled(const RNS::Bytes& destinationHash) {
+		// Path requests are proof-of-work stamped on RNS >= 1.6.2, so a
+		// peer whose path is unknown re-asks at most once per window
+		// instead of on every dial cycle.
+		const std::string key = destinationHash.toHex();
+		const double now = RNS::Utilities::OS::time();
+		const double last = _pathRequests.count(key) ? _pathRequests.at(key) : -1.0;
+		if (now - last < PATH_REQUEST_WINDOW) {
+			return "path request pending";
+		}
+		_pathRequests[key] = now;
+		RNS::Transport::request_path(destinationHash);
+		return "path requested";
+	}
+
 	uint32_t Transport::timeNow() const {
 		return _now >= 0 ? uint32_t(_now) : uint32_t(RNS::Utilities::OS::time());
+	}
+
+	bool drainBudgetAllows(const std::string& grade, uint32_t aSent) {
+		return grade != "A" || aSent < A_GRADE_BUDGET;
 	}
 
 }

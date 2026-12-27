@@ -100,9 +100,55 @@ namespace Rrcp {
 		Spool& spool,
 		const std::string& identityHash,
 		uint32_t ttl,
-		int64_t now
+		int64_t now,
+		ContentStore* contentStore,
+		const std::string& fetchInbox
 	) {
 		std::map<std::string, Handler> handlers;
+
+		if (contentStore != nullptr) {
+			handlers["content-sync"] = [contentStore](
+				const Envelope& envelope,
+				const std::map<std::string, std::string>&,
+				HandlerContext&
+			) {
+				// Apply a content-sync batch into the local content store
+				// (profiles/content-sync.md §4.1); the §5 authorization
+				// has already verified the sender's write grant on the
+				// collection object.
+				ContentStore::Stats stats = contentStore->applyBatch(envelope.payload);
+				std::fprintf(
+					stderr,
+					"rrcpd: content-sync %d slots, %d items, %d articles, %d stale, %d invalid\n",
+					stats.slots, stats.items, stats.articles, stats.stale, stats.invalid
+				);
+			};
+		}
+
+		if (!fetchInbox.empty()) {
+			handlers["content-fetch"] = [&spool, fetchInbox](
+				const Envelope& envelope,
+				const std::map<std::string, std::string>& args,
+				HandlerContext&
+			) {
+				// The §4.3 demand-driven fetch: the §5 execute
+				// authorization has already run; SSRF-guard the URL and
+				// drop a validated job file into the gateway's inbox —
+				// never an envelope (D14). Fulfillment is asynchronous:
+				// the result arrives as ordinary content-sync delivery.
+				auto url = args.find("url");
+				auto kind = args.find("kind");
+				const std::string checkedUrl = url != args.end() ? url->second : "";
+				const std::string checkedKind =
+					kind != args.end() && !kind->second.empty() ? kind->second : "article";
+				ssrfCheckUrl(checkedUrl);
+				const std::string path = writeFetchJob(
+					spool.fs(), fetchInbox, checkedUrl, checkedKind
+				);
+				std::fprintf(stderr, "rrcpd: content-fetch queued %s as %s\n",
+					checkedUrl.c_str(), path.substr(path.rfind('/') + 1).c_str());
+			};
+		}
 
 		handlers["sync-manifest"] = [&mounts, &spool, identityHash, ttl, now](
 			const Envelope& envelope,
@@ -129,12 +175,17 @@ namespace Rrcp {
 			if (noAck == args.end() || noAck->second.empty()) {
 				// answer with our own manifest so the sender discovers
 				// local-only edits; flagged no_ack=1 so the exchange
-				// terminates
-				Envelope reply = manifestEnvelope(
-					*mount.engine, *mount.authority, identityHash, replyTo, ttl, now
-				);
-				reply.fields["args"] += " no_ack=1";
-				spool.enqueue(reply);
+				// terminates. A read-only mount cannot mint the reply's
+				// write cap: skip the reply (the pull/delta answers above
+				// already went out).
+				try {
+					Envelope reply = manifestEnvelope(
+						*mount.engine, *mount.authority, identityHash, replyTo, ttl, now
+					);
+					reply.fields["args"] += " no_ack=1";
+					spool.enqueue(reply);
+				} catch (const MissingCapError&) {
+				}
 			}
 		};
 

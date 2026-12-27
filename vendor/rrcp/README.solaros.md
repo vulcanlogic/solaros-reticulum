@@ -9,16 +9,16 @@ script uses.
 
 | Tree | Revision |
 | --- | --- |
-| RRCP | `e63bb877546346f314dca79d26f4c2b8705e0ab3` ([bergie/rrcp](https://github.com/bergie/rrcp), `main`) |
+| RRCP | `7818b5a30db5aedafa431cf443c99ee5b567bc64` ([bergie/rrcp](https://github.com/bergie/rrcp), `main`; release 0.4.5) |
 | Dacar | `7afb8b88537bf9bb81e35c069d634500f1a773ef` ([bergie/dacar](https://github.com/bergie/dacar), `main`; release 1.9.1) |
 
-The RRCP pin is upstream `main` at release 0.4.0 plus three commits since
-the release: the `Node::policy()` and `Dispatcher::policy()` accessors (the
-C++ counterpart of the public `policy` attribute the Python and JavaScript
-dispatchers have always carried) and `e63bb87` (`NodeOptions::shares`), which
-mounts several shares per Node over one identity, one transport destination,
-and one spool — the daemon's `[share:NAME]` config sections. All are merged
-upstream and recorded in rrcp's `CHANGELOG.md` Unreleased segment.
+The RRCP pin is upstream `main` at release 0.4.5 exactly. Since the previous
+pin (release 0.4.0 plus the `Node::policy()` accessors and `e63bb87`
+`NodeOptions::shares`) the port gained multi-peer support, the Content store
+(`Rrcp/Content.*`, the profiles/content-sync.md receiver), throttled path
+requests, drain fairness, and the 0.4.5 announce-cadence fix
+(`NodeOptions::announceInterval` default 5.0 → 300.0 seconds, matching the
+reference daemons).
 
 Both trees are copied verbatim: `cpp/src`, the upstream `CMakeLists.txt` and
 RRCP's test suites, `library.json`, `platformio.ini`, and the top-level

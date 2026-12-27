@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "Auth.h"
+#include "Content.h"
 #include "Dispatcher.h"
 #include "Handlers.h"
 #include "Spool.h"
@@ -99,14 +100,28 @@ namespace Rrcp {
 		// require a single mounted share, as in the reference daemons
 		std::vector<std::string> caps;
 
+		// Content-sync receiver root (profiles/content-sync.md §1). Empty
+		// means ``<spoolRoot>/content`` — the receiver is wired by default,
+		// matching the reference daemons; set it to override the location.
+		std::string contentRoot;
+
+		// The §4.3 content-fetch job inbox (the gateway's
+		// ``spool/out/fetch/``): empty leaves the content-fetch receiver
+		// unregistered — the dispatcher answers unknown-cmd.
+		std::string fetchInbox;
+
 		std::string maxGrade = "z";
 		int64_t maxBytes = -1;
 
 		// -1 means wall clock; tests pin the clock for determinism.
 		int64_t now = -1;
 
-		// Daemon-loop intervals (seconds of monotonic time).
-		double announceInterval = 5.0;
+		// Daemon-loop intervals (seconds of monotonic time). Announces are
+		// rate-limited by receivers: re-announcing on the dial interval (5s)
+		// hammers every receiver's announce rate table until announces are
+		// rate-blocked and paths expire unrefreshed. Five minutes matches
+		// RNS path lifetimes (hours) with ample refresh coverage.
+		double announceInterval = 300.0;
 		double scanInterval = 30.0;
 		double connectInterval = 5.0;
 	};
@@ -157,6 +172,7 @@ namespace Rrcp {
 			std::map<std::string, ShareMount> _mounts;
 			std::unique_ptr<SharePolicy> _policy;
 			std::map<std::string, Handler> _handlers;
+			std::unique_ptr<ContentStore> _contentStore;
 			std::unique_ptr<Dispatcher> _dispatcher;
 			std::unique_ptr<Transport> _transport;
 
