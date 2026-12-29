@@ -113,9 +113,14 @@ def build(root, sdk, output):
     shutil.copyfile(debug, artifact)
     remove_noop_relocations(artifact)
     fix(artifact)
-    allowed = {"solar_os_native_library_host_v1", "memcpy", "memmove", "memset", "memcmp", "strlen",
-               "gmtime_r", "strftime", "strtol", "isspace", "tolower", "strerror", "time",
-               "__getreent", "isalnum", "islower", "sscanf", "strtoll", "strtoull"}
+    # The firmware's module import surface: the four SolarOS native host
+    # tables, the calls the native substrate exports (port.c resolves
+    # everything else in-module), and the ELF loader's libc table
+    # (strtol, strftime, strerror, __getreent). Anything beyond this set
+    # fails ELF symbol resolution on the device, so the verify is the
+    # contract — extend it only together with the firmware.
+    allowed = {"solar_os_native_library_host_v1", "memcpy", "memmove", "memset",
+               "memcmp", "strlen", "strtol", "strftime", "strerror", "__getreent"}
     verify(artifact, allowed)
     run("strip", "--strip-unneeded", "--remove-section=.got.loc", "--remove-section=.dynamic",
         "--remove-section=.xt.lit", "--remove-section=.xt.prop", "--remove-section=.xtensa.info", artifact)

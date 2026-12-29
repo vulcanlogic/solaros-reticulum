@@ -78,15 +78,42 @@ int lwip_getaddrinfo(const char *node, const char *service,
     socket_address->sin_port = service != NULL && service[0] != '\0'
         ? (in_port_t)(strtoul(service, NULL, 10) & 0xffffU)
         : 0U;
-    /* The resolver returns a dotted-decimal IPv4 address. */
+    /* The resolver returns a dotted-decimal IPv4 address. Parsed by hand:
+     * the firmware exports no scanf family for modules. */
     in_addr_t packed = 0;
-    unsigned octet[4] = {0, 0, 0, 0};
-    if (sscanf(address, "%u.%u.%u.%u",
-               &octet[0], &octet[1], &octet[2], &octet[3]) == 4) {
-        packed = (in_addr_t)((octet[0] & 0xffU) |
-                             ((octet[1] & 0xffU) << 8U) |
-                             ((octet[2] & 0xffU) << 16U) |
-                             ((octet[3] & 0xffU) << 24U));
+    {
+        const char *cursor = address;
+        unsigned octet[4] = {0, 0, 0, 0};
+        int fields = 0;
+        while (fields < 4) {
+            unsigned value = 0;
+            int digits = 0;
+            while (*cursor >= '0' && *cursor <= '9') {
+                value = value * 10U + (unsigned)(*cursor - '0');
+                if (value > 255U) {
+                    value = 256U;  /* out of range, reject the field */
+                }
+                ++digits;
+                ++cursor;
+            }
+            if (digits == 0) {
+                break;
+            }
+            octet[fields] = value & 0xffU;
+            ++fields;
+            if (fields < 4) {
+                if (*cursor != '.') {
+                    break;
+                }
+                ++cursor;
+            }
+        }
+        if (fields == 4 && *cursor == '\0') {
+            packed = (in_addr_t)(octet[0] |
+                                 ((octet[1] & 0xffU) << 8U) |
+                                 ((octet[2] & 0xffU) << 16U) |
+                                 ((octet[3] & 0xffU) << 24U));
+        }
     }
     socket_address->sin_addr.s_addr = packed;
 

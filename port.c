@@ -4,7 +4,9 @@
 #include <ctype.h>
 #include <stdarg.h>
 #include <string.h>
+#include <sys/reent.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "solar_os_log.h"
@@ -99,6 +101,179 @@ int isprint(int ch) { return ch >= 0x20 && ch <= 0x7e; }
 int isxdigit(int ch)
 {
     return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+}
+
+#undef islower
+#undef isalnum
+#undef isspace
+#undef tolower
+
+/* The firmware exports no ctype functions (the ELF loader's libc symbol
+ * table is disabled in the SolarOS sdkconfig) and the vendored ports call
+ * them through <cctype>. ASCII-only, locale-free definitions. */
+int islower(int ch) { return ch >= 'a' && ch <= 'z'; }
+int isalnum(int ch)
+{
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
+}
+int isspace(int ch) { return ch == ' ' || (ch >= '\t' && ch <= '\r'); }
+int tolower(int ch) { return (ch >= 'A' && ch <= 'Z') ? ch + ('a' - 'A') : ch; }
+
+/* The firmware's libc service exports parse_unsigned (strtoul above) but
+ * no 64-bit signed parsing; the vendored ports reach them through
+ * std::stoll and std::stoull. */
+static unsigned long long parse_integer(const char *text, char **end, int base, int *negative)
+{
+    const char *cursor = text;
+    while (isspace((unsigned char)*cursor)) ++cursor;
+    int sign = 1;
+    if (*cursor == '+' || *cursor == '-') {
+        sign = *cursor == '-' ? -1 : 1;
+        ++cursor;
+    }
+    if ((base == 0 || base == 16) && cursor[0] == '0' &&
+        (cursor[1] == 'x' || cursor[1] == 'X') &&
+        (isxdigit(cursor[2]) || cursor[2] == '\0')) {
+        cursor += 2;
+        base = 16;
+    } else if (base == 0) {
+        base = cursor[0] == '0' ? 8 : 10;
+    }
+    unsigned long long value = 0;
+    const char *digits = cursor;
+    while (*cursor) {
+        int digit;
+        if (*cursor >= '0' && *cursor <= '9') digit = *cursor - '0';
+        else if (*cursor >= 'a' && *cursor <= 'z') digit = *cursor - 'a' + 10;
+        else if (*cursor >= 'A' && *cursor <= 'Z') digit = *cursor - 'A' + 10;
+        else break;
+        if (digit >= base) break;
+        if (value > (0xffffffffffffffffULL - (unsigned long long)digit) / (unsigned long long)base) {
+            value = 0xffffffffffffffffULL;  /* saturate */
+        } else {
+            value = value * (unsigned long long)base + (unsigned long long)digit;
+        }
+        ++cursor;
+    }
+    if (end) *end = (char *)(cursor == digits ? text : cursor);
+    *negative = sign < 0;
+    return value;
+}
+
+long long strtoll(const char *text, char **end, int base)
+{
+    int negative = 0;
+    unsigned long long magnitude = parse_integer(text, end, base, &negative);
+    if (!negative) {
+        return magnitude > 0x7fffffffffffffffULL ? 0x7fffffffffffffffLL : (long long)magnitude;
+    }
+    return magnitude > 0x8000000000000000ULL ? 0x8000000000000000LL : -(long long)magnitude;
+}
+
+unsigned long long strtoull(const char *text, char **end, int base)
+{
+    int negative = 0;
+    unsigned long long value = parse_integer(text, end, base, &negative);
+    return negative ? (unsigned long long)(0ULL - value) : value;
+}
+
+long strtol(const char *text, char **end, int base)
+{
+    return (long)strtoll(text, end, base);
+}
+
+/* The firmware builds with newlib and exports none of the conversion
+ * helpers the vendored ports reach through <ctime>: only the SolarOS
+ * native table and an empty customer table are registered with the ELF
+ * loader. strftime backs the sync conflict stamps. */
+static size_t format_two(char *out, unsigned value)
+{
+    out[0] = (char)('0' + (value / 10) % 10);
+    out[1] = (char)('0' + value % 10);
+    return 2;
+}
+
+size_t strftime(char *out, size_t size, const char *format, const struct tm *parts)
+{
+    size_t used = 0;
+    for (const char *cursor = format; *cursor; ++cursor) {
+        if (*cursor != '%' || !cursor[1]) {
+            if (used + 1 >= size) return 0;
+            out[used++] = *cursor;
+            if (*cursor == '%') cursor++;
+            continue;
+        }
+        ++cursor;
+        unsigned value;
+        switch (*cursor) {
+            case 'Y': value = (unsigned)(parts->tm_year + 1900); break;
+            case 'm': value = (unsigned)parts->tm_mon + 1; break;
+            case 'd': value = (unsigned)parts->tm_mday; break;
+            case 'H': value = (unsigned)parts->tm_hour; break;
+            case 'M': value = (unsigned)parts->tm_min; break;
+            case 'S': value = (unsigned)parts->tm_sec; break;
+            default: return 0;  /* unsupported specifier */
+        }
+        if (used + 2 >= size) return 0;
+        used += format_two(out + used, value);
+    }
+    if (used >= size) return 0;
+    out[used] = '\0';
+    return used;
+}
+
+/* Newlib's per-thread reent. The firmware's task reent is not exported to
+ * modules, so the module carries its own; the C++ runtime only needs a
+ * valid, initialized structure for its locale and errno state. _REENT_INIT
+ * points the stdio slots at this module-local stdio array; the module
+ * performs no stdio, so empty structures satisfy it. */
+__FILE __sf[3];
+static struct _reent module_reent = _REENT_INIT(module_reent);
+
+struct _reent *__getreent(void)
+{
+    return &module_reent;
+}
+
+/* Wall time rides the clock service through the gettimeofday shim above. */
+time_t time(time_t *out)
+{
+    struct timeval now;
+    gettimeofday(&now, NULL);
+    if (out) *out = now.tv_sec;
+    return now.tv_sec;
+}
+
+/* UTC breakdown for the sync conflict stamps; proleptic Gregorian
+ * civil-from-days, no timezone database. */
+struct tm *gmtime_r(const time_t *clock, struct tm *result)
+{
+    long long seconds = (long long)*clock;
+    long long days = seconds / 86400;
+    long long remainder = seconds % 86400;
+    if (remainder < 0) {
+        remainder += 86400;
+        days -= 1;
+    }
+    long long z = days + 719468;
+    long long era = (z >= 0 ? z : z - 146096) / 146097;
+    unsigned long long doe = (unsigned long long)(z - era * 146097);
+    unsigned long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    long long year = (long long)yoe + era * 400;
+    unsigned long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    unsigned long long mp = (5 * doy + 2) / 153;
+    unsigned long long day = doy - (153 * mp + 2) / 5 + 1;
+    unsigned long long month = mp < 10 ? mp + 3 : mp - 9;
+    result->tm_year = (int)(year + (month <= 2) - 1900);
+    result->tm_mon = (int)(month - 1);
+    result->tm_mday = (int)day;
+    result->tm_hour = (int)(remainder / 3600);
+    result->tm_min = (int)((remainder % 3600) / 60);
+    result->tm_sec = (int)(remainder % 60);
+    result->tm_yday = (int)doy;
+    result->tm_wday = (int)((days + 4) % 7 >= 0 ? (days + 4) % 7 : (days + 4) % 7 + 7);
+    result->tm_isdst = 0;
+    return result;
 }
 
 size_t heap_caps_get_total_size(uint32_t caps)
