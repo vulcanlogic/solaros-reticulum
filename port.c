@@ -113,13 +113,31 @@ esp_err_t solar_os_time_get_utc_epoch_ms(uint64_t *milliseconds)
     return solar_os_native_callback_result(wall_clock->epoch_ms(milliseconds));
 }
 
+/* SolarOS reports the date in whole seconds. The uptime timer supplies the
+ * fraction: `offset` is adjusted only when the sum leaves the reported second,
+ * so it settles on the clock's own ticks and follows drift and clock changes. */
 int gettimeofday(struct timeval *tv, void *zone)
 {
+    static unsigned lock;
+    static int64_t offset, last;
     (void)zone;
     uint64_t milliseconds;
-    if (wall_clock->epoch_ms(&milliseconds) != SOLAR_OS_NATIVE_OK) milliseconds = clock_api->now_us() / 1000U;
-    tv->tv_sec = milliseconds / 1000U;
-    tv->tv_usec = (milliseconds % 1000U) * 1000U;
+    const int64_t before = clock_api->now_us();
+    const bool valid = wall_clock->epoch_ms(&milliseconds) == SOLAR_OS_NATIVE_OK;
+    while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE)) clock_api->sleep_ms(1);
+    int64_t now = clock_api->now_us();
+    if (valid) {
+        const int64_t second = (int64_t)milliseconds * 1000;
+        if (now + offset < second) offset = second - now;
+        else if (before + offset > second + 999999) offset = second + 999999 - before;
+        now += offset;
+    }
+    /* Hold still for a small correction; a clock set back further is followed. */
+    if (now < last && last - now < 1000000) now = last;
+    last = now;
+    __atomic_store_n(&lock, 0, __ATOMIC_RELEASE);
+    tv->tv_sec = now / 1000000;
+    tv->tv_usec = now % 1000000;
     return 0;
 }
 
