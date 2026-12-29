@@ -69,7 +69,7 @@ def build(root, sdk, output):
         subprocess.run(args, cwd=entry["directory"], check=True)
         return obj
 
-    sources = [HERE / "library.cpp", HERE / "port.c", ENGINE / "reticulum_command.cpp",
+    sources = [HERE / "library.cpp", HERE / "port.c", ENGINE / "solar_os_dns.cpp", ENGINE / "reticulum_command.cpp",
                ENGINE / "reticulum_files.cpp",
                ENGINE / "solar_os_rrcp.cpp", ENGINE / "solar_os_rrcp_fs.cpp"]
     sources.extend(sorted((VENDOR / "microReticulum").rglob("*.cpp")))
@@ -115,7 +115,7 @@ def build(root, sdk, output):
     fix(artifact)
     allowed = {"solar_os_native_library_host_v1", "memcpy", "memmove", "memset", "memcmp", "strlen",
                "gmtime_r", "strftime", "strtol", "isspace", "tolower", "strerror", "time",
-               "__getreent"}
+               "__getreent", "isalnum", "islower", "sscanf", "strtoll", "strtoull"}
     verify(artifact, allowed)
     run("strip", "--strip-unneeded", "--remove-section=.got.loc", "--remove-section=.dynamic",
         "--remove-section=.xt.lit", "--remove-section=.xt.prop", "--remove-section=.xtensa.info", artifact)
