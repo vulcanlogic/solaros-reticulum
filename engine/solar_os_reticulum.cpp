@@ -36,7 +36,9 @@ extern "C" {
 namespace {
 
 constexpr const char *TAG = "reticulum";
-constexpr const char *kStorageRoot = "/sdcard/reticulum";
+constexpr const char *kStorageRootSd = "/sdcard/reticulum";
+constexpr const char *kStorageRootFlash = "/flash/reticulum/storage";
+char storage_root[64] = {};
 constexpr const char *kIdentityLabel = "identity";
 constexpr size_t kPrivateKeySize = 64U;
 constexpr time_t kMinimumSaneTime = 1577836800;  // 2020-01-01
@@ -396,17 +398,30 @@ void offer_lxmf_default()
 
 esp_err_t create_instance_locked()
 {
-    if (reticulum_fs()->mkdir(kStorageRoot, false, true) != SOLAR_OS_NATIVE_OK) return ESP_FAIL;
+    /* The RNS storage root: the SD card when one is mounted, internal
+     * flash otherwise. Boards without a card run from flash; the module
+     * build disables the heavy RNS persistence (paths, known
+     * destinations), so flash use stays small. Re-resolved on every
+     * start, so inserting a card later moves the storage on the next
+     * boot. */
+    storage_root[0] = '\0';
+    if (reticulum_fs()->mkdir(kStorageRootSd, false, true) == SOLAR_OS_NATIVE_OK) {
+        memcpy(storage_root, kStorageRootSd, sizeof(kStorageRootSd));
+    } else if (reticulum_fs()->mkdir(kStorageRootFlash, false, true) == SOLAR_OS_NATIVE_OK) {
+        memcpy(storage_root, kStorageRootFlash, sizeof(kStorageRootFlash));
+    } else {
+        return ESP_FAIL;
+    }
     /* A handle to shared state: microReticulum keeps its own copy. */
     microStore::FileSystem filesystem =
-        reticulum_filesystem(kStorageRoot);
+        reticulum_filesystem(storage_root);
     if (!filesystem.init()) {
         return ESP_FAIL;
     }
     RNS::Utilities::OS::register_filesystem(filesystem);
     reticulum = RNS::Reticulum();
     /* The constructor resets the storage path to ".". */
-    RNS::Reticulum::storagepath(kStorageRoot);
+    RNS::Reticulum::storagepath(storage_root);
     reticulum.transport_enabled(false);
     reticulum.probe_destination_enabled(false);
     reticulum.start();
@@ -652,8 +667,9 @@ esp_err_t solar_os_reticulum_start(const solar_os_reticulum_config_t *config)
         if (!instance_created) {
             error = create_instance_locked();
             if (error != ESP_OK) {
-                set_start_error("cannot use %s; is the SD card in?",
-                                kStorageRoot);
+                set_start_error("no Reticulum storage: neither %s nor %s could be created; "
+                                "is an SD card in?",
+                                kStorageRootSd, kStorageRootFlash);
                 return error;
             }
         } else {
