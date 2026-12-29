@@ -1,3 +1,4 @@
+#include "worker_compat.c"
 #include <errno.h>
 #include <stdatomic.h>
 #include <stdint.h>
