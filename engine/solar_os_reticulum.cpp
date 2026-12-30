@@ -411,17 +411,17 @@ esp_err_t create_instance_locked()
     const int sd_created = reticulum_fs()->mkdir(kStorageRootSd, false, true);
     SOLAR_OS_LOGI(TAG, "storage mkdir %s -> %d", kStorageRootSd, sd_created);
     if (sd_created == SOLAR_OS_NATIVE_OK) {
-        memcpy(storage_root, kStorageRootSd, sizeof(kStorageRootSd));
+        memcpy(storage_root, kStorageRootSd, strlen(kStorageRootSd) + 1U);
     } else {
         const int mnt_created = reticulum_fs()->mkdir(kStorageRootMnt, false, true);
         SOLAR_OS_LOGI(TAG, "storage mkdir %s -> %d", kStorageRootMnt, mnt_created);
         if (mnt_created == SOLAR_OS_NATIVE_OK) {
-            memcpy(storage_root, kStorageRootMnt, sizeof(kStorageRootMnt));
+            memcpy(storage_root, kStorageRootMnt, strlen(kStorageRootMnt) + 1U);
         } else {
             const int flash_created = reticulum_fs()->mkdir(kStorageRootFlash, false, true);
             SOLAR_OS_LOGI(TAG, "storage mkdir %s -> %d", kStorageRootFlash, flash_created);
             if (flash_created == SOLAR_OS_NATIVE_OK) {
-                memcpy(storage_root, kStorageRootFlash, sizeof(kStorageRootFlash));
+                memcpy(storage_root, kStorageRootFlash, strlen(kStorageRootFlash) + 1U);
             } else {
                 return ESP_FAIL;
             }
