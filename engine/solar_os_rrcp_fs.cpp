@@ -91,6 +91,13 @@ public:
 
     void rename(const std::string &from, const std::string &to) override
     {
+        /* FatFs rejects a rename whose destination exists, unlike POSIX.
+         * Drop the destination first so the atomic-write pattern (write a
+         * .tmp, rename over the live file) works across repeated saves. */
+        bool exists = false;
+        if (reticulum_fs()->exists(to.c_str(), &exists) == SOLAR_OS_NATIVE_OK && exists) {
+            (void)reticulum_fs()->remove(to.c_str(), false);
+        }
         if (reticulum_fs()->rename(from.c_str(), to.c_str()) != SOLAR_OS_NATIVE_OK) {
             throw Rrcp::Error("rename failed: " + from);
         }
