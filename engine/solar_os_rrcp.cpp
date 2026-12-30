@@ -297,6 +297,10 @@ void solar_os_rrcp_step(void)
 esp_err_t solar_os_rrcp_status(char *buffer, size_t capacity)
 {
     if (!buffer || capacity == 0) return ESP_ERR_INVALID_ARG;
+    /* Callers print the buffer after a failed call too, so it must be
+     * terminated even when the engine is absent: an untouched caller
+     * stack buffer leaks memory contents into the console. */
+    buffer[0] = '\0';
     pthread_mutex_lock(&engine_lock);
     Rrcp::Node *node = engine.get();
     if (!node) {
