@@ -218,7 +218,10 @@ static bool read_state_file(const solar_os_native_fs_api_v1_t *fs, const char *d
     solar_os_native_fs_metadata_v1_t metadata;
     if (fs->stat(path, &metadata) != SOLAR_OS_NATIVE_OK ||
         metadata.type != SOLAR_OS_NATIVE_FS_FILE ||
-        metadata.bytes + 1U > capacity) return false;
+        metadata.bytes > capacity) return false;
+    /* The trailing bytes beyond capacity - 1 are dropped here rather than
+     * rejected above: files written with a trailing newline (the common
+     * echo/copy form) then fit, and the strip below removes it. */
     size_t size = 0;
     if (fs->read(path, out, capacity - 1U, &size) != SOLAR_OS_NATIVE_OK) return false;
     out[size] = '\0';
