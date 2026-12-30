@@ -1,11 +1,13 @@
 #include "worker_compat.c"
 #include <errno.h>
 #include <stdatomic.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "reticulum_client.h"
 #include "reticulum_rrcp.h"
+#include "solar_os_native_diagnostics_abi.h"
 #include "solar_os_native_job_abi.h"
 
 #define RETICULUM_WORKER_STACK_BYTES 16384U
@@ -18,6 +20,58 @@
  * low power idles. See the RRCP SPEC and engine/solar_os_rrcp.h. */
 #define RRCP_STATUS_CAPACITY 2048U
 #define RRCP_CTL_CAPACITY 1024U
+
+static const solar_os_native_log_api_v1_t *log_api;
+static char last_start_detail[160] = {0};
+
+/* The worker keeps its import surface closed (the component builder
+ * closes imports to the host ABI plus the mem/str primitives), so the
+ * diagnostics go through the log service's text entry point with a
+ * hand-rolled decimal formatter. */
+static void append_number(char *out, size_t capacity, size_t used, unsigned value)
+{
+    char digits[12];
+    size_t count = 0;
+    do {
+        digits[count++] = (char)('0' + value % 10U);
+        value /= 10U;
+    } while (value);
+    while (count && used + 1U < capacity) out[used++] = digits[--count];
+    if (used < capacity) out[used] = '\0';
+}
+
+static void worker_log(unsigned level, const char *text)
+{
+    if (log_api) (void)log_api->text(level, SOLAR_OS_RETICULUM_JOB_NAME, text);
+}
+
+static void worker_log_start(unsigned level, const char *prefix,
+    const char *host, unsigned port, unsigned shares)
+{
+    char line[128];
+    size_t used = 0;
+    const size_t prefix_size = strlen(prefix);
+    if (prefix_size < sizeof(line)) {
+        memcpy(line, prefix, prefix_size);
+        used = prefix_size;
+        line[used] = '\0';
+    }
+    const size_t host_size = strlen(host);
+    if (used + host_size + 24U < sizeof(line)) {
+        line[used++] = ' ';
+        memcpy(line + used, host, host_size);
+        used += host_size;
+        memcpy(line + used, " port=", 6U);
+        used += 6U;
+        append_number(line, sizeof(line), used, port);
+        used = strlen(line);
+        memcpy(line + used, " shares=", 8U);
+        used += 8U;
+        append_number(line, sizeof(line), used, shares);
+        used = strlen(line);
+    }
+    worker_log(level, line);
+}
 
 typedef struct {
     char host[64];
@@ -385,8 +439,14 @@ static int start(int argc, char **argv)
 {
     if (worker || library_lease) return SOLAR_OS_NATIVE_ERROR_INVALID_STATE;
     if (!parse_arguments(argc, argv, &configuration)) return SOLAR_OS_NATIVE_ERROR_INVALID_ARGUMENT;
+    worker_log_start(SOLAR_OS_NATIVE_LOG_INFO, "starting", configuration.host,
+        (unsigned)configuration.port, (unsigned)configuration.share_count);
     int result = reticulum_open_control(lookup, &libraries, &library_lease, &control);
-    if (result != SOLAR_OS_NATIVE_OK) return result;
+    if (result != SOLAR_OS_NATIVE_OK) {
+        worker_log_start(SOLAR_OS_NATIVE_LOG_ERROR, "provider open failed", configuration.host,
+            (unsigned)configuration.port, (unsigned)configuration.share_count);
+        return result;
+    }
     if (configuration.share_count > 0) {
         files = solar_os_native_fs_get(lookup, SOLAR_OS_NATIVE_THROUGH(solar_os_native_fs_api_v1_t, replace));
         power = solar_os_native_power_get(lookup, SOLAR_OS_NATIVE_THROUGH(solar_os_native_power_api_v1_t, status));
@@ -396,15 +456,25 @@ static int start(int argc, char **argv)
     const int error = threads->worker_start(&worker, run_worker, &configuration,
         RETICULUM_WORKER_STACK_BYTES, 0);
     if (error) {
+        worker_log_start(SOLAR_OS_NATIVE_LOG_ERROR, "worker thread failed", configuration.host,
+            (unsigned)configuration.port, (unsigned)configuration.share_count);
         stop();
         return error == ENOMEM ? SOLAR_OS_NATIVE_ERROR_NO_MEMORY : SOLAR_OS_NATIVE_ERROR_FAILED;
     }
     while (!atomic_load(&ready)) time_api->sleep_ms(1);
     result = start_result;
     if (result != SOLAR_OS_NATIVE_OK) {
+        /* The library records what went wrong; surface it before the
+         * lease goes away, both to the log ring and for job status. */
+        memset(last_start_detail, 0, sizeof(last_start_detail));
+        if (control) (void)control->start_error(last_start_detail, sizeof(last_start_detail));
+        worker_log_start(SOLAR_OS_NATIVE_LOG_ERROR, "start failed", configuration.host,
+            (unsigned)configuration.port, (unsigned)configuration.share_count);
+        if (last_start_detail[0]) worker_log(SOLAR_OS_NATIVE_LOG_ERROR, last_start_detail);
         stop();
         return result;
     }
+    last_start_detail[0] = '\0';
     solar_os_job_inspection_v1_t inspection;
     if (jobs->find(SOLAR_OS_RETICULUM_JOB_NAME, &inspection) == SOLAR_OS_NATIVE_OK) {
         if (configuration.host[0]) (void)jobs->note_resource(SOLAR_OS_RETICULUM_JOB_NAME,
@@ -415,6 +485,36 @@ static int start(int argc, char **argv)
     return SOLAR_OS_NATIVE_OK;
 }
 
+static void worker_detail(solar_os_native_job_write_fn write, void *user)
+{
+    (void)user;
+    char line[192];
+    size_t used = 0;
+    memcpy(line, "host=", 5U);
+    used = 5U;
+    const size_t host_size = strlen(configuration.host);
+    if (host_size < sizeof(line) - used - 8U) {
+        memcpy(line + used, configuration.host, host_size);
+        used += host_size;
+        memcpy(line + used, " port=", 6U);
+        used += 6U;
+        append_number(line, sizeof(line), used, (unsigned)configuration.port);
+        used = strlen(line);
+        memcpy(line + used, " shares=", 8U);
+        used += 8U;
+        append_number(line, sizeof(line), used, (unsigned)configuration.share_count);
+        used = strlen(line);
+    }
+    write(line, used, user);
+    write("\n", 1U, user);
+    if (last_start_detail[0]) {
+        size_t detail_size = 0;
+        while (detail_size < sizeof(last_start_detail) && last_start_detail[detail_size]) ++detail_size;
+        if (detail_size < sizeof(line)) write(last_start_detail, detail_size, user);
+        write("\n", 1U, user);
+    }
+}
+
 int app_main(int argc, char **argv)
 {
     (void)argc;
@@ -422,17 +522,22 @@ int app_main(int argc, char **argv)
     const solar_os_native_job_host_api_v1_t *host = solar_os_native_job_host_v1();
     if (!host || !host->get_service || !host->register_job) return SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
     lookup = host->get_service;
+    log_api = host->get_service(SOLAR_OS_NATIVE_LOG_SERVICE, SOLAR_OS_NATIVE_LOG_ABI,
+        sizeof(solar_os_native_log_api_v1_t));
     threads = solar_os_native_thread_get(lookup, SOLAR_OS_NATIVE_THROUGH(solar_os_native_thread_api_v1_t, worker_join));
     time_api = solar_os_native_time_get(lookup, sizeof(*time_api));
     jobs = solar_os_native_jobs_get(lookup, SOLAR_OS_NATIVE_THROUGH(solar_os_native_jobs_api_v1_t, note_resource));
     if (!threads || !time_api || !jobs) return SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
-    static const solar_os_native_named_job_descriptor_v1_t descriptor = {
-        .base = {
-            .abi_version = SOLAR_OS_NATIVE_JOB_LIFECYCLE_ABI, .struct_size = sizeof(descriptor),
-            .id = SOLAR_OS_RETICULUM_JOB_ID, .summary = "Reticulum over TCP and LoRa",
-            .start = start, .stop = stop,
+    static const solar_os_native_detailed_job_descriptor_v1_t descriptor = {
+        .named = {
+            .base = {
+                .abi_version = SOLAR_OS_NATIVE_JOB_LIFECYCLE_ABI, .struct_size = sizeof(descriptor),
+                .id = SOLAR_OS_RETICULUM_JOB_ID, .summary = "Reticulum over TCP and LoRa",
+                .start = start, .stop = stop,
+            },
+            .name = SOLAR_OS_RETICULUM_JOB_NAME,
         },
-        .name = SOLAR_OS_RETICULUM_JOB_NAME,
+        .detail = worker_detail,
     };
-    return host->register_job(&descriptor.base);
+    return host->register_job(&descriptor.named.base);
 }
