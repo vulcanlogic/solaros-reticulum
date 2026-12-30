@@ -680,6 +680,13 @@ esp_err_t solar_os_reticulum_start(const solar_os_reticulum_config_t *config)
         return error;
     }
     check_provider_clock();
+    /* The fleet-agreed stamp values: the ESP32-class nodes mine at a few
+     * hundred rounds per second through the software hash, so the fleet's
+     * hubs accept correspondingly cheaper stamps. The trade: the device's
+     * announces stay fleet-visible only — wider-mesh receivers keep the
+     * stock costs and drop cheap stamps — until mining lands on faster
+     * hardware. Both ends must agree; the setter clamps to the same cap. */
+    RNS::Transport::set_stamp_values(12, 10, 10, 12, 10);
     try {
         if (!instance_created) {
             error = create_instance_locked();
