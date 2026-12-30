@@ -194,8 +194,9 @@ static bool parse_arguments(int argc, char **argv, worker_configuration_t *confi
         }
     }
     if (config->share_count > 0 && !config->spool[0]) {
-        /* The RRCP SPEC §2 canonical spool location. */
-        if (!copy_argument(config->spool, sizeof(config->spool), "/sys/spool/rrcp")) return false;
+        /* Left empty: start() resolves the spool root against the default
+         * volume once the filesystem service is bound, because the plain
+         * POSIX calls behind a literal /sys path cannot reach it. */
     }
     for (unsigned index = 0; index < config->share_count; ++index) {
         if (!config->share_dirs[index][0]) return false;
@@ -453,6 +454,17 @@ static int start(int argc, char **argv)
     if (configuration.share_count > 0) {
         files = solar_os_native_fs_get(lookup, SOLAR_OS_NATIVE_THROUGH(solar_os_native_fs_api_v1_t, replace));
         power = solar_os_native_power_get(lookup, SOLAR_OS_NATIVE_THROUGH(solar_os_native_power_api_v1_t, status));
+        if (files && !configuration.spool[0]) {
+            /* The spool resolves against the default volume, exactly like
+             * the /sys/rrcp control and status paths in rrcp_maintain: a
+             * bare /sys path reaches the storage layer's plain POSIX
+             * calls, which do not know the default volume. */
+            if (files->resolve("/", "spool/rrcp", configuration.spool,
+                    sizeof(configuration.spool)) != SOLAR_OS_NATIVE_OK) {
+                worker_log(SOLAR_OS_NATIVE_LOG_ERROR, "spool path could not be resolved");
+                (void)copy_argument(configuration.spool, sizeof(configuration.spool), "/sdcard/spool/rrcp");
+            }
+        }
     }
     atomic_store(&ready, false);
     atomic_store(&stop_requested, false);
