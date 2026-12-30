@@ -73,6 +73,12 @@ def build(root, sdk, output):
                ENGINE / "reticulum_files.cpp",
                ENGINE / "solar_os_rrcp.cpp", ENGINE / "solar_os_rrcp_fs.cpp"]
     sources.extend(sorted((VENDOR / "microReticulum").rglob("*.cpp")))
+    # The attermann Crypto classes vendored beside microReticulum: the
+    # software SHA-256 that the stamp mining loop drives through the
+    # SHA256Prefix midstate (see the Hashes.cpp overlay).
+    sources.append(VENDOR / "SHA256.cpp")
+    sources.append(VENDOR / "Hash.cpp")
+    sources.append(VENDOR / "Crypto.cpp")
     # The local shared-instance interface needs POSIX sockets, which the
     # module does not carry: the device runs its own RNS stack and has no
     # shared instance to attach to.

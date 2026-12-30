@@ -9,9 +9,10 @@ every pin the script uses.
 
 | Tree | Revision |
 | --- | --- |
-| microReticulum | `ed2cb8e84a11f0d9d2711d0108ccd4fa95fc1341` ([zerokelvin-dev fork](https://github.com/zerokelvin-dev/microReticulum), branch `solaros-vendor`: upstream 0.5.1 `master` plus the commits below) |
+| microReticulum | `0fadcce74e0f23ce8308af92f37597b1451d90a1` ([zerokelvin-dev fork](https://github.com/zerokelvin-dev/microReticulum), `main` with PR #22 (stamp prefix hashing) applied) |
 | microStore | `d5282e6d8849dfd3a2ba9999a5ef403310ed292d` ([zerokelvin-dev fork](https://github.com/zerokelvin-dev/microStore), branch `solaros-vendor`: the same commit as upstream `master`) |
 | MsgPack | `1f552c31b940d6e9063ee17a4b3fa10c47b27169` |
+| Crypto | `984dc891330986c302a86c4e312d4f5abcc28359` ([attermann/Crypto](https://github.com/attermann/Crypto), `main`; SHA-256/SHA-512 classes) |
 | ArxContainer | `d6affcd0bc83219b863c20abf7c269214db8db2a` |
 | ArxTypeTraits | `702de9cc59c7e047cdc169ae3547718b289d2c02` |
 | DebugLog | `b581f7dde6c276c5df684e2328f406d9754d2f46` |

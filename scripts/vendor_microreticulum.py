@@ -26,11 +26,29 @@ OVERLAY = ROOT / "patches" / "microreticulum" / "overlay"
 REPOSITORIES = {
     "microReticulum": (
         "https://github.com/zerokelvin-dev/microReticulum.git",
-        "ed2cb8e84a11f0d9d2711d0108ccd4fa95fc1341",
+        "0fadcce74e0f23ce8308af92f37597b1451d90a1",
         [
             ("src/microReticulum.h", "microReticulum.h"),
             ("src/microReticulum/", "microReticulum/"),
             ("LICENSE", "LICENSE.microreticulum.txt"),
+        ],
+    ),
+    "Crypto": (
+        "https://github.com/attermann/Crypto.git",
+        "984dc891330986c302a86c4e312d4f5abcc28359",
+        [
+            ("Crypto.h", "Crypto.h"),
+            ("Hash.h", "Hash.h"),
+            ("SHA256.h", "SHA256.h"),
+            ("SHA256.cpp", "SHA256.cpp"),
+            ("SHA512.h", "SHA512.h"),
+            ("SHA512.cpp", "SHA512.cpp"),
+            ("Hash.cpp", "Hash.cpp"),
+            ("Crypto.cpp", "Crypto.cpp"),
+            ("utility/RotateUtil.h", "utility/RotateUtil.h"),
+            ("utility/EndianUtil.h", "utility/EndianUtil.h"),
+            ("utility/ProgMemUtil.h", "utility/ProgMemUtil.h"),
+            ("LICENSE", "LICENSE.crypto.txt"),
         ],
     ),
     "microStore": (
