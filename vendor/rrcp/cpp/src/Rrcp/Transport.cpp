@@ -87,6 +87,20 @@ namespace Rrcp {
 
 	}
 
+	Transport::~Transport() {
+		/* microReticulum's Destination destructor skips deregistration (it
+		 * may run while the transport's own collections are being torn
+		 * down), so destroying a node leaves the rrcp transport destination
+		 * registered with the shared Transport — the next start of a node
+		 * with the same identity then fails with "already registered".
+		 * Deregister here, while this object is alive and the shared
+		 * collections are stable. Skip when no Reticulum instance exists:
+		 * the host tests tear the singleton down before the process exits,
+		 * and touching its internals then would fault. */
+		if (!static_cast<bool>(RNS::Reticulum::get_instance())) return;
+		RNS::Transport::deregister_destination(_destination);
+	}
+
 	Transport::Transport(
 		RNS::Identity& identity,
 		Spool* spool,
