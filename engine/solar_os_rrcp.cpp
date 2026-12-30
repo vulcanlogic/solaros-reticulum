@@ -149,6 +149,7 @@ Rrcp::NodeOptions build_options(RNS::Identity &identity,
         options.caps = split_lines(config.caps);
         salt = parse_hex_field(config.salt_hex, "salt_hex");
         if (salt.size() != 32) throw Rrcp::Error("salt_hex must be 32 bytes");
+        options.salt = salt;
         return options;
     }
 
@@ -174,6 +175,7 @@ Rrcp::NodeOptions build_options(RNS::Identity &identity,
         solar_os_rrcp_filesystem()->writeFile(
             Rrcp::joinPath(state, "cap-salt"), persisted);
     }
+    options.salt = salt;
     return options;
 }
 
