@@ -215,16 +215,33 @@ static bool read_state_file(const solar_os_native_fs_api_v1_t *fs, const char *d
     const char *name, char *out, size_t capacity)
 {
     char path[SOLAR_OS_NATIVE_FS_PATH_MAX];
-    if (fs->resolve(dir, name, path, sizeof(path)) != SOLAR_OS_NATIVE_OK) return false;
+    if (fs->resolve(dir, name, path, sizeof(path)) != SOLAR_OS_NATIVE_OK) {
+        worker_log(SOLAR_OS_NATIVE_LOG_ERROR, "provisioning resolve failed");
+        return false;
+    }
     solar_os_native_fs_metadata_v1_t metadata;
     if (fs->stat(path, &metadata) != SOLAR_OS_NATIVE_OK ||
         metadata.type != SOLAR_OS_NATIVE_FS_FILE ||
-        metadata.bytes > capacity) return false;
+        metadata.bytes > capacity) {
+        char note[96];
+        memcpy(note, "provisioning stat failed ", 25U);
+        const size_t name_size = strlen(name);
+        if (25U + name_size + 1U <= sizeof(note)) {
+            memcpy(note + 25U, name, name_size + 1U);
+        } else if (25U + 1U <= sizeof(note)) {
+            note[25U] = '\0';
+        }
+        worker_log(SOLAR_OS_NATIVE_LOG_ERROR, note);
+        return false;
+    }
     /* The trailing bytes beyond capacity - 1 are dropped here rather than
      * rejected above: files written with a trailing newline (the common
      * echo/copy form) then fit, and the strip below removes it. */
     size_t size = 0;
-    if (fs->read(path, out, capacity - 1U, &size) != SOLAR_OS_NATIVE_OK) return false;
+    if (fs->read(path, out, capacity - 1U, &size) != SOLAR_OS_NATIVE_OK) {
+        worker_log(SOLAR_OS_NATIVE_LOG_ERROR, "provisioning read failed");
+        return false;
+    }
     out[size] = '\0';
     while (size && (out[size - 1] == '\n' || out[size - 1] == '\r')) out[--size] = '\0';
     return size > 0;
@@ -283,6 +300,11 @@ static bool rrcp_begin(const worker_configuration_t *config)
             }
         } else if (config->provisioning[0]) {
             (void)copy_argument(state_dir, sizeof(state_dir), config->provisioning);
+        }
+        if (state_dir[0]) {
+            worker_log(SOLAR_OS_NATIVE_LOG_INFO, state_dir[0] ? "provisioning root resolved" : "no provisioning root");
+        } else {
+            worker_log(SOLAR_OS_NATIVE_LOG_WARN, "no provisioning root available");
         }
         if (files && state_dir[0]) {
             (void)read_state_file(files, state_dir, "cap-salt", salt, sizeof(salt));
