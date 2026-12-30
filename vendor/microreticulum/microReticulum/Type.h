@@ -587,8 +587,13 @@ namespace RNS { namespace Type {
 		static constexpr const double PR_COST            = RNS_PR_COST;            // Default required path request cost if no specifics configured or determined
 		static constexpr const double PR_VALUE           = RNS_PR_VALUE;           // Default target stamp value for emitted path requests
 		static constexpr const double LR_COST            = RNS_LR_COST;            // Default required link request cost if not explicitly announced or configured
+#ifdef RNS_STAMP_TIMEOUT
+		static constexpr const double LINK_STAMP_TIMEOUT = RNS_STAMP_TIMEOUT;      // Link request stamp generation timeout
+		static constexpr const double PR_STAMP_TIMEOUT   = RNS_STAMP_TIMEOUT;      // Path request stamp generation timeout
+#else
 		static constexpr const double LINK_STAMP_TIMEOUT = 15;                     // Default link request stamp generation timeout
 		static constexpr const double PR_STAMP_TIMEOUT   = 15;                     // Default path request stamp generation timeout
+#endif
 		static const uint16_t STAMP_BUDGET = RNS_STAMP_BUDGET;           // Maximum time in milliseconds spent mining stamps per jobs() tick
 
 #if RNS_NEIGHBOR_PROBING

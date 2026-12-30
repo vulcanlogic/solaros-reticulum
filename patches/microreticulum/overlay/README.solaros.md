@@ -9,7 +9,7 @@ every pin the script uses.
 
 | Tree | Revision |
 | --- | --- |
-| microReticulum | `4df17c9607c46d2a030451d5797311851b4a61ab` ([zerokelvin-dev fork](https://github.com/zerokelvin-dev/microReticulum), `main`: PR #21, #22 merged, PR #25 (stamp mining priority) at tip) |
+| microReticulum | `8d2118fc4963ca5a5ab8ab62f9c24805020e3ff6` ([zerokelvin-dev fork](https://github.com/zerokelvin-dev/microReticulum), `main`: PR #21 and #22 merged) |
 | microStore | `d5282e6d8849dfd3a2ba9999a5ef403310ed292d` ([zerokelvin-dev fork](https://github.com/zerokelvin-dev/microStore), branch `solaros-vendor`: the same commit as upstream `master`) |
 | MsgPack | `1f552c31b940d6e9063ee17a4b3fa10c47b27169` |
 | Crypto | `984dc891330986c302a86c4e312d4f5abcc28359` ([attermann/Crypto](https://github.com/attermann/Crypto), `main`; SHA-256/SHA-512 classes) |
