@@ -9,7 +9,7 @@ every pin the script uses.
 
 | Tree | Revision |
 | --- | --- |
-| microReticulum | `3087cc741f310443d3cb0cd1fb2e5ba6ca86cfc2` ([zerokelvin-dev fork](https://github.com/zerokelvin-dev/microReticulum), branch `solaros-vendor`: upstream 0.5.1 `master` plus the commits below) |
+| microReticulum | `ed2cb8e84a11f0d9d2711d0108ccd4fa95fc1341` ([zerokelvin-dev fork](https://github.com/zerokelvin-dev/microReticulum), branch `solaros-vendor`: upstream 0.5.1 `master` plus the commits below) |
 | microStore | `d5282e6d8849dfd3a2ba9999a5ef403310ed292d` ([zerokelvin-dev fork](https://github.com/zerokelvin-dev/microStore), branch `solaros-vendor`: the same commit as upstream `master`) |
 | MsgPack | `1f552c31b940d6e9063ee17a4b3fa10c47b27169` |
 | ArxContainer | `d6affcd0bc83219b863c20abf7c269214db8db2a` |

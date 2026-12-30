@@ -73,6 +73,10 @@ def build(root, sdk, output):
                ENGINE / "reticulum_files.cpp",
                ENGINE / "solar_os_rrcp.cpp", ENGINE / "solar_os_rrcp_fs.cpp"]
     sources.extend(sorted((VENDOR / "microReticulum").rglob("*.cpp")))
+    # The local shared-instance interface needs POSIX sockets, which the
+    # module does not carry: the device runs its own RNS stack and has no
+    # shared instance to attach to.
+    sources = [path for path in sources if "LocalInterface" not in path.name]
     sources.extend(sorted((VENDOR / "microReticulum").rglob("*.c")))
     sources.extend(path for path in sorted(RRCP_VENDOR.rglob("*.cpp"))
                    if path.name != "main.cpp"
