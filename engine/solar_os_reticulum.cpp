@@ -36,7 +36,10 @@ extern "C" {
 namespace {
 
 constexpr const char *TAG = "reticulum";
+/* SD mount points by board convention: /sdcard on SolarWriter-class
+ * boards, /mnt where the operator mounted the card by hand. */
 constexpr const char *kStorageRootSd = "/sdcard/reticulum";
+constexpr const char *kStorageRootMnt = "/mnt/reticulum";
 constexpr const char *kStorageRootFlash = "/flash/reticulum/storage";
 char storage_root[64] = {};
 constexpr const char *kIdentityLabel = "identity";
@@ -407,6 +410,8 @@ esp_err_t create_instance_locked()
     storage_root[0] = '\0';
     if (reticulum_fs()->mkdir(kStorageRootSd, false, true) == SOLAR_OS_NATIVE_OK) {
         memcpy(storage_root, kStorageRootSd, sizeof(kStorageRootSd));
+    } else if (reticulum_fs()->mkdir(kStorageRootMnt, false, true) == SOLAR_OS_NATIVE_OK) {
+        memcpy(storage_root, kStorageRootMnt, sizeof(kStorageRootMnt));
     } else if (reticulum_fs()->mkdir(kStorageRootFlash, false, true) == SOLAR_OS_NATIVE_OK) {
         memcpy(storage_root, kStorageRootFlash, sizeof(kStorageRootFlash));
     } else {
@@ -667,9 +672,9 @@ esp_err_t solar_os_reticulum_start(const solar_os_reticulum_config_t *config)
         if (!instance_created) {
             error = create_instance_locked();
             if (error != ESP_OK) {
-                set_start_error("no Reticulum storage: neither %s nor %s could be created; "
+                set_start_error("no Reticulum storage: neither %s, %s nor %s could be created; "
                                 "is an SD card in?",
-                                kStorageRootSd, kStorageRootFlash);
+                                kStorageRootSd, kStorageRootMnt, kStorageRootFlash);
                 return error;
             }
         } else {
