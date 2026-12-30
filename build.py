@@ -56,7 +56,7 @@ def build(root, sdk, output):
                      "-DUSTORE_USE_UNIVERSALFS=1", "-DUSTORE_MAX_VALUE_LEN=16384",
                      "-DRNS_USE_FS=1", "-DRNS_LOG_LEVEL=4",
                      "-DRNS_PERSIST_PATHS=0", "-DRNS_PERSIST_KNOWN_DESTINATIONS=0",
-                     "-DRNS_STAMP_BUDGET=200",
+                     "-DRNS_STAMP_BUDGET=200", "-DRNS_STAMP_TIMEOUT=240",
                      "-DRNS_PERSIST_HASHLIST=0", "-DRNS_RESOURCE_MAX_TRANSFER_SIZE=131072",
                      "-I" + str(HERE), "-I" + str(ENGINE),
                      "-I" + str(VENDOR),
