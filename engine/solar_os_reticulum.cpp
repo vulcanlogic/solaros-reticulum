@@ -408,19 +408,31 @@ esp_err_t create_instance_locked()
      * start, so inserting a card later moves the storage on the next
      * boot. */
     storage_root[0] = '\0';
-    if (reticulum_fs()->mkdir(kStorageRootSd, false, true) == SOLAR_OS_NATIVE_OK) {
+    const int sd_created = reticulum_fs()->mkdir(kStorageRootSd, false, true);
+    SOLAR_OS_LOGI(TAG, "storage mkdir %s -> %d", kStorageRootSd, sd_created);
+    if (sd_created == SOLAR_OS_NATIVE_OK) {
         memcpy(storage_root, kStorageRootSd, sizeof(kStorageRootSd));
-    } else if (reticulum_fs()->mkdir(kStorageRootMnt, false, true) == SOLAR_OS_NATIVE_OK) {
-        memcpy(storage_root, kStorageRootMnt, sizeof(kStorageRootMnt));
-    } else if (reticulum_fs()->mkdir(kStorageRootFlash, false, true) == SOLAR_OS_NATIVE_OK) {
-        memcpy(storage_root, kStorageRootFlash, sizeof(kStorageRootFlash));
     } else {
-        return ESP_FAIL;
+        const int mnt_created = reticulum_fs()->mkdir(kStorageRootMnt, false, true);
+        SOLAR_OS_LOGI(TAG, "storage mkdir %s -> %d", kStorageRootMnt, mnt_created);
+        if (mnt_created == SOLAR_OS_NATIVE_OK) {
+            memcpy(storage_root, kStorageRootMnt, sizeof(kStorageRootMnt));
+        } else {
+            const int flash_created = reticulum_fs()->mkdir(kStorageRootFlash, false, true);
+            SOLAR_OS_LOGI(TAG, "storage mkdir %s -> %d", kStorageRootFlash, flash_created);
+            if (flash_created == SOLAR_OS_NATIVE_OK) {
+                memcpy(storage_root, kStorageRootFlash, sizeof(kStorageRootFlash));
+            } else {
+                return ESP_FAIL;
+            }
+        }
     }
     /* A handle to shared state: microReticulum keeps its own copy. */
     microStore::FileSystem filesystem =
         reticulum_filesystem(storage_root);
-    if (!filesystem.init()) {
+    const bool store_ready = filesystem.init();
+    SOLAR_OS_LOGI(TAG, "storage init %s -> %d", storage_root, (int)store_ready);
+    if (!store_ready) {
         return ESP_FAIL;
     }
     RNS::Utilities::OS::register_filesystem(filesystem);
