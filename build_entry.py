@@ -11,8 +11,16 @@ def build(args):
     root = args.firmware_project.resolve()
     runtime = root / "modules" / "espdl"
     sys.path[:0] = [str(root / "scripts"), str(runtime)]
-    from build_native_component import riscv_target_flags
     from verify import remove_noop_relocations, verify
+
+    # The RISC-V port expects the firmware SDK to expose riscv_target_flags.
+    # SDK checkouts that predate that port lack the helper; fall back to the
+    # Xtensa flags until the SDK side lands.
+    try:
+        from build_native_component import riscv_target_flags
+    except ImportError:
+        def riscv_target_flags(target):
+            return None
 
     arch = riscv_target_flags(args.target)
     riscv = bool(arch)
