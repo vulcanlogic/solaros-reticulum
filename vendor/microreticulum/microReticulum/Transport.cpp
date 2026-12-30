@@ -560,7 +560,7 @@ DestinationEntry empty_destination_entry;
 						// Cull jobs that exceeded their generation timeout
 						if (job._timeout > 0 && OS::time() > job._timeout) {
 							if (job._type == StampJobType::PATH_REQUEST) {
-								WARNINGF("Path request stamp generation timed out for %s", job._destination_hash.toHex().c_str());
+								WARNINGF("Path request stamp generation timed out for %s after %u rounds and %u jobs", job._destination_hash.toHex().c_str(), (unsigned)job._rounds, (unsigned)_stamp_jobs.size());
 								_pending_prs.erase(job._material);
 							}
 							else if (job._type == StampJobType::LINK_KEY) {
