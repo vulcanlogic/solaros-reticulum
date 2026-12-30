@@ -92,7 +92,10 @@ namespace RNS { namespace Cryptography { namespace Stamps {
 	//
 	// Returns true if a stamp was found, in which case the stamp and
 	// its computed value are stored in the out parameters.
-	bool mine_stamp(const Bytes& workblock, double cost, uint8_t size, const std::function<bool()>& should_stop, Bytes& stamp, double& value, uint32_t& rounds);
+	// The resume parameter carries the search state across invocations: a
+	// budgeted miner (the loop-pumped ports) passes the same Bytes each tick
+	// and the search continues from the last candidate instead of restarting.
+	bool mine_stamp(const Bytes& workblock, double cost, uint8_t size, const std::function<bool()>& should_stop, Bytes& stamp, double& value, uint32_t& rounds, Bytes* resume = nullptr);
 
 	// Searches for an internally stamped X25519 keypair where the
 	// public key itself carries the requested stamp value for the
@@ -103,6 +106,6 @@ namespace RNS { namespace Cryptography { namespace Stamps {
 	// Returns true if a keypair was found, in which case the private
 	// and public keys and the computed value are stored in the out
 	// parameters.
-	bool mine_stamped_key(const Bytes& material, double cost, const std::function<bool()>& should_stop, Bytes& prv, Bytes& pub, double& value, uint32_t& rounds);
+	bool mine_stamped_key(const Bytes& material, double cost, const std::function<bool()>& should_stop, Bytes& prv, Bytes& pub, double& value, uint32_t& rounds, Bytes* resume = nullptr);
 
 } } }
