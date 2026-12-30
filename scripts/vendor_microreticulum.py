@@ -219,9 +219,13 @@ def build(output: Path) -> None:
 
     for relative in EXCLUDED:
         target = output / relative
+        # Tolerant: upstream restructurings (e.g. microStore moving to its
+        # own repository) make entries stale, and a missing path is exactly
+        # the state the entry wants. Fail only on the paths that exist and
+        # cannot be removed.
         if target.is_dir():
             shutil.rmtree(target)
-        else:
+        elif target.exists():
             target.unlink()
 
     shutil.copytree(OVERLAY, output, dirs_exist_ok=True)
