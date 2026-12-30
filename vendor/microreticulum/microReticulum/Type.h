@@ -17,7 +17,7 @@
 #include "Log.h"
 
 #include <stdint.h>
-#include <math.h>
+#include <cmath>
 #include <limits>
 
 // [[deprecated(msg)]] requires C++14. Fall back to GCC/Clang's attribute
@@ -184,7 +184,7 @@ namespace RNS { namespace Type {
 		// this value more intelligently. One option could be inferring it
 		// from interface speed, but a better general approach would most
 		// probably be to let Reticulum somehow continously build a map of
-		// per-hop latencies and use this map for the timeout calculation. 
+		// per-hop latencies and use this map for the timeout calculation.
 		static const uint8_t DEFAULT_PER_HOP_TIMEOUT = 6;
 
 		static const uint16_t HASHLENGTH = 256;	// In bits
@@ -439,10 +439,10 @@ namespace RNS { namespace Type {
 			LRPROOF        = 0xFF,    // Packet is a link request proof
 		};
 
-    	// Context flag values
+        // Context flag values
 		enum context_flags {
-    		FLAG_SET       = 0x01,
-    		FLAG_UNSET     = 0x00,
+            FLAG_SET       = 0x01,
+            FLAG_UNSET     = 0x00,
 		};
 
 		// This is used to calculate allowable
@@ -456,7 +456,7 @@ namespace RNS { namespace Type {
 		//static const uint16_t ENCRYPTED_MDU  = floor((Reticulum::MDU-Identity::FERNET_OVERHEAD-Identity::KEYSIZE/16)/Identity::AES128_BLOCKSIZE)*Identity::AES128_BLOCKSIZE - 1;
 		//static const uint16_t ENCRYPTED_MDU;
 		static const uint16_t ENCRYPTED_MDU  = ((Reticulum::MDU-Identity::FERNET_OVERHEAD-Identity::KEYSIZE/16)/Identity::AES128_BLOCKSIZE)*Identity::AES128_BLOCKSIZE - 1;
-		// The maximum size of the payload data in a single encrypted packet 
+		// The maximum size of the payload data in a single encrypted packet
 		static const uint16_t PLAIN_MDU      = MDU;
 		// The maximum size of the payload data in a single unencrypted packet
 

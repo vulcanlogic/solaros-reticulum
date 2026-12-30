@@ -1,6 +1,6 @@
 # Reticulum for SolarOS
 
-The ESP32-S3 bundle packages microReticulum, TCP and LoRa transports, and
+The bundle packages microReticulum, TCP and LoRa transports, and
 the LXMF messaging provider for SolarOS. Run `pkg install reticulum` from a
 matching SolarOS 5.0.0 catalog. This installs the `reticulum` shell command,
 the worker for `job start reticulum`, and the `messaging-reticulum` library.
@@ -15,6 +15,8 @@ to configure and start the transport. The firmware manual covers shell commands
 and transport configuration. [SolarOS Reticulum manual](https://github.com/nilseuropa/solar_os/blob/main/doc/manual/reticulum.md)
 
 ## Build
+
+Artifacts are available for ESP32-S3, ESP32-P4 and ESP32-S31. Activate the matching ESP-IDF toolchain and pass `-DIDF_TARGET=esp32p4` or `-DIDF_TARGET=esp32s31` when building for RISC-V.
 
 Place this checkout beside a SolarOS `dev/5.0.0` checkout configured for
 ESP-IDF 6.1.1 and GCC 15.2.0. Build with the same SDK and board environment as

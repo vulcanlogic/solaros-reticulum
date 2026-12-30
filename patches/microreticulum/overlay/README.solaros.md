@@ -60,6 +60,7 @@ copied. Nothing else in this directory differs from the pinned revisions.
 
 | File | Why |
 | --- | --- |
+| `microReticulum/Type.h` | Use C++ `<cmath>` for `std::isnan` on the RISC-V Newlib SDK |
 | `microReticulum/Cryptography/Hashes.cpp` | SHA-256 and SHA-512 on mbedtls |
 | `microReticulum/Cryptography/HMAC.h` | HMAC on mbedtls; upstream's free-digest path feeds the digest twice |
 | `microReticulum/Cryptography/HKDF.cpp` | HKDF over the HMAC above; upstream ignores the context argument |
