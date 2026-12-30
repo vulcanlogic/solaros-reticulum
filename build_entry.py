@@ -22,7 +22,7 @@ def build(args):
         def riscv_target_flags(target):
             return None
 
-    arch = riscv_target_flags(args.target)
+    arch = riscv_target_flags(args.target) or []
     riscv = bool(arch)
     compile_flags = arch if riscv else ["-mlongcalls", "-mtext-section-literals"]
     layout = ["-Wl,-z,max-page-size=4096,--no-relax"] if riscv else ["-Wl,-T," + str(runtime / "layout.ld")]
@@ -43,7 +43,12 @@ def build(args):
     subprocess.run([prefix + "strip", "--strip-unneeded", *strip_flags, elf], check=True)
     remove_noop_relocations(elf)
     entry = "solar_os_native_job_host_v1" if args.type == "job" else "solar_os_native_host_v1"
-    verify(elf, {entry, "memcpy", "memmove", "memset", "memcmp", "strlen"}, machine=243 if riscv else 94)
+    machine = 243 if riscv else 94
+    try:
+        verify(elf, {entry, "memcpy", "memmove", "memset", "memcmp", "strlen"}, machine=machine)
+    except TypeError:
+        # SDK verify helpers that predate the RISC-V port take no machine.
+        verify(elf, {entry, "memcpy", "memmove", "memset", "memcmp", "strlen"})
     print(f"{elf} ({elf.stat().st_size} bytes)")
 
 
