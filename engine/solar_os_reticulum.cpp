@@ -767,7 +767,7 @@ esp_err_t solar_os_reticulum_start(const solar_os_reticulum_config_t *config)
     }
     running = true;
     counters.last_error = ESP_OK;
-    SOLAR_OS_LOGI(TAG, "started, server=%s:%u radio=%s profile=%s",
+    SOLAR_OS_LOGI(TAG, "started, server=%s:%u radio=%s profile=%s build=ee40cfc5",
                   want_tcp ? host : "-", static_cast<unsigned>(port),
                   want_lora ? radio_name : "-", want_lora ? profile_name : "-");
     return ESP_OK;

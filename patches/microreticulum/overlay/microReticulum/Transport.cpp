@@ -603,7 +603,7 @@ std::map<RNS::Bytes, RNS::Transport::StampResume> RNS::Transport::_stamp_resume_
 							// a link stamp needs ~5800 keygens and an MCU peer
 							// only reaches ~900 rounds per generation window).
 							if (!job._resume.empty()) {
-								INFOF("stashing link stamp resume for %s at %u rounds (%u bytes)", job._destination_hash.toHex().c_str(), (unsigned)job._rounds, (unsigned)job._resume.size());
+								NOTICEF("stashing link stamp resume for %s at %u rounds (%u bytes)", job._destination_hash.toHex().c_str(), (unsigned)job._rounds, (unsigned)job._resume.size());
 								_stamp_resume_cache[job._destination_hash] = { job._resume, job._rounds };
 								while (_stamp_resume_cache.size() > 32) {
 									_stamp_resume_cache.erase(_stamp_resume_cache.begin());
@@ -658,7 +658,7 @@ std::map<RNS::Bytes, RNS::Transport::StampResume> RNS::Transport::_stamp_resume_
 			destination.set_stamp(job._stamp, job._value);
 			if (pend_iter != _pending_announces.end()) {
 				const PendingAnnounce& pending = (*pend_iter).second;
-				INFOF("Emitting queued announce for %s after stamp generation (%lu rounds)", job._destination_hash.toHex().c_str(), (unsigned long)job._rounds);
+				NOTICEF("Emitting queued announce for %s after stamp generation (%lu rounds)", job._destination_hash.toHex().c_str(), (unsigned long)job._rounds);
 				destination.announce(pending._app_data, pending._path_response, pending._attached_interface, pending._tag);
 			}
 		}
@@ -679,7 +679,7 @@ std::map<RNS::Bytes, RNS::Transport::StampResume> RNS::Transport::_stamp_resume_
 		if (pend_iter != _pending_prs.end()) {
 			PendingPR pending = (*pend_iter).second;
 			_pending_prs.erase(pend_iter);
-			INFOF("Dispatching path request for %s after stamp generation (%lu rounds)", job._destination_hash.toHex().c_str(), (unsigned long)job._rounds);
+			NOTICEF("Dispatching path request for %s after stamp generation (%lu rounds)", job._destination_hash.toHex().c_str(), (unsigned long)job._rounds);
 			request_path(job._destination_hash, pending._on_interface, pending._tag, pending._recursive);
 		}
 	}
@@ -687,7 +687,7 @@ std::map<RNS::Bytes, RNS::Transport::StampResume> RNS::Transport::_stamp_resume_
 	// Complete deferred link requests with their stamped keys
 	for (const StampJob& job : stamps_ready) {
 		if (job._type != StampJobType::LINK_KEY) continue;
-		INFOF("Stamps ready for link request to %s (%lu key generations)", job._destination_hash.toHex().c_str(), (unsigned long)job._rounds);
+		NOTICEF("Stamps ready for link request to %s (%lu key generations)", job._destination_hash.toHex().c_str(), (unsigned long)job._rounds);
 		Link link = job._link;
 		if (link.set_stamped_keys(job._prv, job._pub)) {
 			link.initiate();
