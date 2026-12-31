@@ -579,7 +579,7 @@ DestinationEntry empty_destination_entry;
 								_pending_prs.erase(job._material);
 							}
 							else if (job._type == StampJobType::LINK_KEY) {
-								WARNINGF("Stamp generation timed out for link request to %s", job._destination_hash.toHex().c_str());
+								WARNINGF("Link request stamp generation timed out for %s after %u rounds and %u jobs", job._destination_hash.toHex().c_str(), (unsigned)job._rounds, (unsigned)_stamp_jobs.size());
 								job._link.stamp_failed();
 							}
 							iter = _stamp_jobs.erase(iter);
