@@ -81,8 +81,13 @@ using namespace RNS::Cryptography;
 namespace {
 
 	// Number of mining rounds between stop-condition checks, matching
-	// RNS.Stamps.STOP_CHECK_INTERVAL.
-	const uint32_t STOP_CHECK_INTERVAL = 64;
+	// RNS.Stamps.STOP_CHECK_INTERVAL. The desktop reference batches 64 rounds
+	// between deadline checks because its candidates are cheap hash runs; on
+	// embedded targets a candidate can be an X25519 keygen costing tens of
+	// milliseconds, so a 64-round window overshoots a 200 ms budget by an
+	// order of magnitude and starves the loop. The clock read per candidate
+	// is negligible against either cost, so check every round.
+	const uint32_t STOP_CHECK_INTERVAL = 1;
 
 	// Bit length of a big-endian unsigned integer.
 	uint32_t be_bit_length(const uint8_t* data, size_t len) {
