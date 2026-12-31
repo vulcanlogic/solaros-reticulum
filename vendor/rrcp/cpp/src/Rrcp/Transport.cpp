@@ -190,6 +190,11 @@ namespace Rrcp {
 			// the path response carries the announce data. Ask the network
 			// instead of waiting for an announce that never comes; the
 			// next cycle's recall then succeeds.
+			// INFO, not silent: a dial that never reaches the stamp queue is
+			// otherwise invisible, and the device log is the only window into
+			// which gate (identity vs path) is holding the bootstrap up.
+			INFOF("dial to %s: no announced identity known (%s)",
+				destinationHash.toHex().c_str(), requestPathThrottled(destinationHash).c_str());
 			throw Error(
 				"no announced identity known for " + destinationHash.toHex() +
 				" (" + requestPathThrottled(destinationHash) + ")"
@@ -201,6 +206,8 @@ namespace Rrcp {
 		// every cycle without ever asking the network. Ask; the next
 		// cycle dials over the resolved path.
 		if (!RNS::Transport::has_path(destinationHash)) {
+			INFOF("dial to %s: path expired (%s)",
+				destinationHash.toHex().c_str(), requestPathThrottled(destinationHash).c_str());
 			throw Error(
 				"path to peer " + destinationHash.toHex() +
 				" expired (" + requestPathThrottled(destinationHash) + ")"
