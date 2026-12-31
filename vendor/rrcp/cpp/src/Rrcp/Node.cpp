@@ -194,8 +194,14 @@ namespace Rrcp {
 		return entry == _mounts.end() ? nullptr : &entry->second;
 	}
 
+	static constexpr double FIRST_ANNOUNCE_DELAY = 15.0;
+
 	void Node::runOnce() {
 		double now = RNS::Utilities::OS::time();
+		if (_firstAnnounce) {
+			_firstAnnounce = false;
+			_nextAnnounce = now + FIRST_ANNOUNCE_DELAY;
+		}
 		if (now >= _nextAnnounce) {
 			_transport->announce();
 			_nextAnnounce = now + _options.announceInterval;

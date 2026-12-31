@@ -176,11 +176,8 @@ namespace Rrcp {
 			std::unique_ptr<Dispatcher> _dispatcher;
 			std::unique_ptr<Transport> _transport;
 
-			// The first announce waits a beat: firing inside the first
-			// runOnce races the transport interface coming up, and the
-			// packet is dropped with "no interfaces could process it" —
-			// costing a full announce interval on every cold start.
-			double _nextAnnounce = 15.0;
+			double _nextAnnounce = 0.0;
+			bool _firstAnnounce = true;
 			double _nextSeenPrune = 0.0;
 			double _nextConnect = 0.0;
 			double _nextScan = 0.0;
