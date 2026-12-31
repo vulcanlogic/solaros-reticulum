@@ -32,7 +32,7 @@ OVERLAY = ROOT / "patches" / "rrcp" / "overlay"
 REPOSITORIES = {
     "rrcp": (
         "https://github.com/bergie/rrcp.git",
-        "e27ec53c524c5152a006da44a80648338c9f9117",
+        "e31e46a4721da4e32a1a20ecb2762b0cd00f2f06",
         [
             ("cpp/", "rrcp/cpp/"),
             ("SPEC.md", "rrcp/SPEC.md"),
