@@ -1,4 +1,5 @@
 #include "solar_os_reticulum.h"
+#include "solar_os_rrcp.h"
 #include "reticulum_provider.h"
 #include "reticulum_files.h"
 #include "reticulum_host.h"
@@ -34,6 +35,9 @@ extern "C" {
 #include "solar_os_lxmf_internal.h"
 
 namespace {
+// Worker-plumbed flag: --debug drops the RNS log level to DEBUG
+// so sync-cycle internals are visible on the device log.
+static bool debug_enabled = false;
 
 constexpr const char *TAG = "reticulum";
 /* SD mount points by board convention: /sdcard on SolarWriter-class
@@ -529,7 +533,16 @@ esp_err_t solar_os_reticulum_init(void)
         return error;
     }
     RNS::set_log_callback(log_bridge);
-    RNS::loglevel(RNS::LOG_NOTICE);
+    // While a bulk resource owns the link, stamp mining yields the whole
+    // tick: on MCU peers the stamp budget otherwise starves the resource
+    // path (observed live: 750 B/s under announce mining).
+    RNS::Transport::set_stamp_busy_probe([]() -> bool {
+        return solar_os_rrcp_active_resources() > 0;
+    });
+    // NOTICE by default; the worker's --debug flag drops to DEBUG so the
+    // sync-cycle internals (manifest diffs, pulls, custody) are visible
+    // on the device log while bringing a share up.
+    RNS::loglevel(debug_enabled ? RNS::LOG_DEBUG : RNS::LOG_NOTICE);
     initialized = true;
     return ESP_OK;
 }

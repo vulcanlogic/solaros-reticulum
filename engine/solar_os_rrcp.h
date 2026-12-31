@@ -23,6 +23,16 @@ class FileSystem;
  * instance for the library's lifetime. */
 Rrcp::FileSystem *solar_os_rrcp_filesystem(void);
 
+/* Resources currently in flight across the RRCP transport, in either
+ * direction. The reticulum loop reads this to yield proof-of-work stamp
+ * mining while a bulk transfer owns the link. */
+unsigned solar_os_rrcp_active_resources(void);
+
+/* Resources currently in flight across the RRCP transport, in either
+ * direction. The reticulum loop reads this to yield proof-of-work stamp
+ * mining while a bulk transfer owns the link. */
+unsigned solar_os_rrcp_active_resources(void);
+
 /* The provisioning root: the directory that holds the out-of-band
  * provisioning pair (cap-salt, owner-key, owner-pub, caps). The explicit
  * config root wins; otherwise the RRCP spool layout applies

@@ -157,6 +157,13 @@ namespace Rrcp {
 			void linkClosed(RNS::Link& link);
 			RNS::Bytes remoteDestinationHash(RNS::Link& link) const;
 
+			// Resources currently in flight in either direction. The host
+			// loop reads this to yield background work (proof-of-work stamp
+			// mining) while a bulk transfer owns the link — on MCU-class
+			// peers the stamp budget otherwise starves the resource path
+			// and transfers crawl.
+			static unsigned activeResources();
+
 			// Ingest envelope bytes into rx/; returns the envelope id or "".
 			std::string ingest(const RNS::Bytes& data);
 

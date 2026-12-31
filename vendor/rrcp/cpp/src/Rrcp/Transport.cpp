@@ -8,6 +8,8 @@
 
 #include <cstdio>
 
+#include <cstdlib>
+
 #include "Custody.h"
 #include "Grades.h"
 
@@ -24,6 +26,10 @@ namespace Rrcp {
 		// process routes every callback (same pattern as the Dacar C++
 		// port's RnsChallenge).
 		Transport* g_active = nullptr;
+
+		// Resources in flight in either direction; the host loop yields
+		// stamp mining while this is non-zero (see activeResources()).
+		unsigned g_active_resources = 0;
 
 		void onDestinationLinkEstablished(RNS::Link& link) {
 			if (g_active) {
@@ -83,7 +89,15 @@ namespace Rrcp {
 		void on_resource_concluded_send(const RNS::Resource& resource) {
 			g_resource_done = true;
 			g_resource_complete = resource.status() == RNS::Type::Resource::COMPLETE;
+			if (g_active_resources > 0) {
+				--g_active_resources;
+			}
 		}
+
+		// The static-teardown sentinel (see ~Transport): set by an atexit
+		// handler the first Transport constructor registers, which runs
+		// before every static destructor ([basic.start.term]).
+		bool g_static_teardown = false;
 
 	}
 
@@ -94,10 +108,24 @@ namespace Rrcp {
 		 * registered with the shared Transport — the next start of a node
 		 * with the same identity then fails with "already registered".
 		 * Deregister here, while this object is alive and the shared
-		 * collections are stable. Skip when no Reticulum instance exists:
-		 * the host tests tear the singleton down before the process exits,
-		 * and touching its internals then would fault. */
-		if (!static_cast<bool>(RNS::Reticulum::get_instance())) return;
+		 * collections are stable.
+		 *
+		 * Except during static teardown: RNS's file-scope statics (the
+		 * destination table among them) are destroyed in an unspecified
+		 * order relative to a host's own statics, and deregistering into an
+		 * already-destroyed table faults (observed as a segfault in
+		 * RNS::Bytes::compare at process exit). The g_static_teardown
+		 * sentinel — set by an atexit handler the first constructor
+		 * registers — separates the two phases: atexit handlers registered
+		 * during main() run before every static destructor
+		 * ([basic.start.term]), so a Transport destroyed through static
+		 * destruction skips the deregister while a mid-process node rebuild
+		 * still deregisters. Reticulum::get_instance() cannot serve as the
+		 * guard: microReticulum returns a static NONE-type handle the real
+		 * constructor never assigns, so it always reads false. */
+		if (g_static_teardown) {
+			return;
+		}
 		RNS::Transport::deregister_destination(_destination);
 	}
 
@@ -126,6 +154,19 @@ namespace Rrcp {
 			"transport"
 		)
 	{
+#ifndef SOLAR_OS_RETICULUM_EXTERNAL
+		// register the static-teardown sentinel once (see ~Transport):
+		// atexit handlers registered during main() run before every static
+		// destructor, so the flag is set before RNS's file-scope statics —
+		// and any host static — are destroyed. Module builds (SolarOS) skip
+		// it: the loader's closed import table has no atexit, and teardown
+		// there goes through the explicit stop path.
+		static const bool teardown_sentinel_registered = []() {
+			std::atexit([]() { g_static_teardown = true; });
+			return true;
+		}();
+		(void)teardown_sentinel_registered;
+#endif
 		g_active = this;
 		_destination.accepts_links(true);
 		_destination.set_link_established_callback(onDestinationLinkEstablished);
@@ -206,8 +247,13 @@ namespace Rrcp {
 		// port's callback returns void and accepts when set); every §4.1
 		// link accepts any resource its peer offers (the envelope's §8
 		// ingest bound still applies at spool receive)
-		link.set_resource_callback([](const RNS::ResourceAdvertisement&) {});
+		link.set_resource_callback([](const RNS::ResourceAdvertisement&) {
+			++g_active_resources;
+		});
 		link.set_resource_concluded_callback([](const RNS::Resource& resource) {
+			if (g_active_resources > 0) {
+				--g_active_resources;
+			}
 			if (g_active) {
 				g_active->resourceConcluded(resource);
 			}
@@ -223,7 +269,14 @@ namespace Rrcp {
 			}
 		});
 		link.set_resource_strategy(RNS::Type::Link::ACCEPT_APP);
-		link.set_resource_callback([](const RNS::ResourceAdvertisement&) {});
+		link.set_resource_callback([](const RNS::ResourceAdvertisement&) {
+			++g_active_resources;
+		});
+		link.set_resource_concluded_callback([](const RNS::Resource& resource) {
+			if (g_active_resources > 0) {
+				--g_active_resources;
+			}
+		});
 		// attest our identity so the peer can authorize caps against it
 		link.identify(_identity);
 	}
@@ -306,7 +359,9 @@ namespace Rrcp {
 		return "rejected:" + reason + ":" + envelopeId;
 	}
 
-	void Transport::resourceConcluded(const RNS::Resource& resource) {
+	unsigned Transport::activeResources() { return g_active_resources; }
+
+void Transport::resourceConcluded(const RNS::Resource& resource) {
 		if (resource.status() != RNS::Type::Resource::COMPLETE) {
 			events.push_back({ "resource-failed", "" });
 			return;
@@ -424,6 +479,7 @@ namespace Rrcp {
 				} else {
 					g_resource_done = false;
 					g_resource_complete = false;
+					++g_active_resources;
 					RNS::Resource resource(
 						data, link, true, true, on_resource_concluded_send, nullptr, timeout
 					);

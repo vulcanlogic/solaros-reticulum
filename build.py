@@ -67,7 +67,14 @@ def build(root, sdk, output):
             # GCC 15 dropped transitive <cstdint>; the vendored ports carry
             # the same workaround upstream.
             args.extend(["-include", "cstdint"])
-        subprocess.run(args, cwd=entry["directory"], check=True)
+        try:
+            subprocess.run(args, cwd=entry["directory"], check=True,
+                           stderr=subprocess.PIPE, text=True)
+        except subprocess.CalledProcessError as failure:
+            for line in (failure.stderr or "").splitlines():
+                if "error:" in line:
+                    print(line, flush=True)
+            raise
         return obj
 
     sources = [HERE / "library.cpp", HERE / "port.c", ENGINE / "solar_os_dns.cpp", ENGINE / "reticulum_command.cpp",

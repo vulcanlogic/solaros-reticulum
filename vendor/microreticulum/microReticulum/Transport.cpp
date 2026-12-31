@@ -537,11 +537,19 @@ DestinationEntry empty_destination_entry;
 	}
 }
 
+RNS::Transport::StampBusyProbe RNS::Transport::_stamp_busy_probe = nullptr;
+
 /*static*/ void Transport::stamp_tick(uint64_t budget_ms) {
 	// Background proof-of-work stamp generation and its announce/link-key
 	// emission, pumped on every Reticulum::loop tick (Python mines stamps
 	// on worker threads; the loop-pumped port budgets the work per tick
 	// instead — jobs() runs far too rarely for a stamp to ever finish).
+	// A host-set probe yields the whole tick while bulk work owns the
+	// link: on MCU peers the stamp budget otherwise starves the resource
+	// path and transfers crawl (observed live).
+	if (_stamp_busy_probe && _stamp_busy_probe()) {
+		return;
+	}
 	if (_jobs_locked) {
 		return;
 	}

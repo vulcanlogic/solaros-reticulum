@@ -20,6 +20,7 @@
 
 #include <Rrcp/Error.h>
 #include <Rrcp/Fs.h>
+#include <Rrcp/Transport.h>
 
 namespace {
 
@@ -170,6 +171,12 @@ Rrcp::FileSystem *solar_os_rrcp_filesystem(void)
     static SolarOSFs filesystem;
     return &filesystem;
 }
+
+unsigned solar_os_rrcp_active_resources(void)
+{
+    return Rrcp::Transport::activeResources();
+}
+
 
 /* The path helper from Rrcp/Fs.h: defined in upstream PosixFs.cpp, which
  * the SolarOS build does not compile (the seam replaces it). Semantics per
