@@ -670,6 +670,9 @@ namespace RNS {
 			Bytes _pub;
 			double _value = 0;
 			uint32_t _rounds = 0;
+			// The resumable mining state: carried across budgeted ticks so the
+			// search converges over many ticks instead of restarting per tick.
+			Bytes _resume;
 			double _timeout = 0;
 			Link _link;
 		};

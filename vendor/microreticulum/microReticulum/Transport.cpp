@@ -588,10 +588,14 @@ DestinationEntry empty_destination_entry;
 
 						bool found = false;
 						if (job._key_mode) {
-							found = Cryptography::Stamps::mine_stamped_key(job._material, job._cost, should_stop, job._prv, job._pub, job._value, job._rounds);
+							uint32_t invocation_rounds = 0;
+							found = Cryptography::Stamps::mine_stamped_key(job._material, job._cost, should_stop, job._prv, job._pub, job._value, invocation_rounds, &job._resume);
+							job._rounds += invocation_rounds;
 						}
 						else {
-							found = Cryptography::Stamps::mine_stamp(Cryptography::Stamps::stamp_workblock(job._material), job._cost, job._size, should_stop, job._stamp, job._value, job._rounds);
+							uint32_t invocation_rounds = 0;
+							found = Cryptography::Stamps::mine_stamp(Cryptography::Stamps::stamp_workblock(job._material), job._cost, job._size, should_stop, job._stamp, job._value, invocation_rounds, &job._resume);
+							job._rounds += invocation_rounds;
 						}
 						if (found) {
 							stamps_ready.push_back(job);
