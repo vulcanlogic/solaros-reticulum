@@ -1,0 +1,8 @@
+# Build artifacts + dependency caches
+.deps/
+build/
+.pio/
+
+# microStore FileStore segment droppings from local test runs
+dacar_index.dat
+dacar_seg*.dat
