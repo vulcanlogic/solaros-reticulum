@@ -232,11 +232,28 @@ namespace Rrcp {
 					g_active->outboundEstablished(established);
 				}
 			});
+			// Register the closed callback at creation, not only on
+			// establishment: a dial that dies before establishing (its stamp
+			// job culled -> stamp_failed -> closed) must leave the pending
+			// map, or every later retry waits on the corpse forever with no
+			// new stamp job ever queued (observed live: total dial silence
+			// after the first stamp deadline).
+			link.set_link_closed_callback([](RNS::Link& closed) {
+				if (g_active) {
+					g_active->linkClosed(closed);
+				}
+			});
 			_pending_dials[destinationHash] = link;
 		}
 		const double deadline = RNS::Utilities::OS::time() + timeout;
 		while (!link || link.status() != RNS::Type::Link::ACTIVE) {
 			_reticulum->loop();
+			if (link && link.status() == RNS::Type::Link::CLOSED) {
+				// A dead pending dial (stamp failure, teardown) — the closed
+				// callback has pruned it; fail fast instead of burning the
+				// wait on a link that can never establish.
+				throw Error("link to " + destinationHash.toHex() + " failed before establishing");
+			}
 			if (RNS::Utilities::OS::time() > deadline) {
 				// Leave the pending dial alive: its stamped-key job keeps
 				// mining and the next connect() waits on it again.

@@ -9,7 +9,7 @@ script uses.
 
 | Tree | Revision |
 | --- | --- |
-| RRCP | `9361c386e696f414655d53dc813c1109cc1bd500` ([bergie/rrcp](https://github.com/bergie/rrcp), `main`; release 0.4.6 + resource-yield tracking) |
+| RRCP | `8d003c051ed0e90903f18f610290e880a8f2a8d7` ([bergie/rrcp](https://github.com/bergie/rrcp), `main`; release 0.4.6 + resource-yield tracking) |
 | Dacar | `7afb8b88537bf9bb81e35c069d634500f1a773ef` ([bergie/dacar](https://github.com/bergie/dacar), `main`; release 1.9.1) |
 
 The RRCP pin is upstream `main` at release 0.4.6 exactly. Since the previous
