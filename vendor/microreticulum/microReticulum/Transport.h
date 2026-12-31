@@ -612,6 +612,17 @@ namespace RNS {
 
 	private:
 		static StampBusyProbe _stamp_busy_probe;
+		// The resumable mining state survives the job's deadline: dial
+		// retries queue fresh jobs that would otherwise restart the search
+		// from round zero, and a link stamp that needs ~5800 X25519 keygen
+		// rounds cannot finish inside one generation window on an MCU.
+		// Keyed by destination hash; each entry holds the resume state and
+		// the rounds accumulated so far.
+		struct StampResume {
+			Bytes _state;
+			uint32_t _rounds = 0;
+		};
+		static std::map<Bytes, StampResume> _stamp_resume_cache;
 		// CBA MUST use references to interfaces here in order for virtul overrides for send/receive to work
 		// map is sorted, can use find
 		static InterfaceTable _interfaces;			// All active interfaces

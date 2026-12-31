@@ -538,6 +538,7 @@ DestinationEntry empty_destination_entry;
 }
 
 RNS::Transport::StampBusyProbe RNS::Transport::_stamp_busy_probe = nullptr;
+std::map<RNS::Bytes, RNS::Transport::StampResume> RNS::Transport::_stamp_resume_cache;
 
 /*static*/ void Transport::stamp_tick(uint64_t budget_ms) {
 	// Background proof-of-work stamp generation and its announce/link-key
@@ -585,10 +586,24 @@ RNS::Transport::StampBusyProbe RNS::Transport::_stamp_busy_probe = nullptr;
 							if (job._type == StampJobType::PATH_REQUEST) {
 								WARNINGF("Path request stamp generation timed out for %s after %u rounds and %u jobs", job._destination_hash.toHex().c_str(), (unsigned)job._rounds, (unsigned)_stamp_jobs.size());
 								_pending_prs.erase(job._material);
+								if (!job._resume.empty()) {
+									_stamp_resume_cache[job._material] = { job._resume, job._rounds };
+								}
 							}
 							else if (job._type == StampJobType::LINK_KEY) {
 								WARNINGF("Link request stamp generation timed out for %s after %u rounds and %u jobs", job._destination_hash.toHex().c_str(), (unsigned)job._rounds, (unsigned)_stamp_jobs.size());
 								job._link.stamp_failed();
+							}
+							// Keep the search state for the next attempt: dial
+							// retries requeue the job and a fresh seed would
+							// discard every round spent so far (observed live:
+							// a link stamp needs ~5800 keygens and an MCU peer
+							// only reaches ~900 rounds per generation window).
+							if (!job._resume.empty()) {
+								_stamp_resume_cache[job._destination_hash] = { job._resume, job._rounds };
+								while (_stamp_resume_cache.size() > 32) {
+									_stamp_resume_cache.erase(_stamp_resume_cache.begin());
+								}
 							}
 							iter = _stamp_jobs.erase(iter);
 							continue;
@@ -1349,6 +1364,14 @@ TRACEF("path_request_conditions=%u", path_request_conditions);
 	job._cost = link.stamp_cost();
 	job._timeout = OS::time() + Type::Transport::LINK_STAMP_TIMEOUT;
 	job._link = link;
+	auto resume_iter = _stamp_resume_cache.find(job._destination_hash);
+	if (resume_iter != _stamp_resume_cache.end()) {
+		// Continue the interrupted search instead of restarting it; the
+		// candidate counter-stepping in the miner makes a repeated nonce
+		// impossible, so accumulated rounds carry real progress.
+		job._resume = (*resume_iter).second._state;
+		job._rounds = (*resume_iter).second._rounds;
+	}
 	_stamp_jobs.push_back(job);
 
 	DEBUGF("Queued stamped key generation with cost %f for link request to %s", job._cost, link.destination().hash().toHex().c_str());
@@ -4063,6 +4086,11 @@ will announce it.
 			job._cost = stamp_pr_value();
 			job._size = Type::Identity::STAMPLENGTH;
 			job._timeout = OS::time() + Type::Transport::PR_STAMP_TIMEOUT;
+			auto resume_iter = _stamp_resume_cache.find(job._material);
+			if (resume_iter != _stamp_resume_cache.end()) {
+				job._resume = (*resume_iter).second._state;
+				job._rounds = (*resume_iter).second._rounds;
+			}
 			_stamp_jobs.push_back(job);
 
 			PendingPR pending;
