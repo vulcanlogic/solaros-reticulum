@@ -366,6 +366,13 @@ namespace RNS {
 		// stamp generation + ready-stamp emission, pumped every loop tick
 		static void stamp_tick(uint64_t budget_ms = 0);
 
+		// Optional probe the host sets: when it returns true the tick skips
+		// mining this round. Bulk resource transfers set it (see the rrcp
+		// Transport's activeResources) so proof-of-work mining yields the
+		// loop to an active transfer instead of starving it.
+		using StampBusyProbe = bool (*)(void);
+		static void set_stamp_busy_probe(StampBusyProbe probe) { _stamp_busy_probe = probe; }
+
 		// Queues a destination announce stamp for background
 		// generation. When the stamp is ready, the pending announce is
 		// emitted from the Transport jobs loop. Returns false if the
@@ -604,6 +611,18 @@ namespace RNS {
 #endif
 
 	private:
+		static StampBusyProbe _stamp_busy_probe;
+		// The resumable mining state survives the job's deadline: dial
+		// retries queue fresh jobs that would otherwise restart the search
+		// from round zero, and a link stamp that needs ~5800 X25519 keygen
+		// rounds cannot finish inside one generation window on an MCU.
+		// Keyed by destination hash; each entry holds the resume state and
+		// the rounds accumulated so far.
+		struct StampResume {
+			Bytes _state;
+			uint32_t _rounds = 0;
+		};
+		static std::map<Bytes, StampResume> _stamp_resume_cache;
 		// CBA MUST use references to interfaces here in order for virtul overrides for send/receive to work
 		// map is sorted, can use find
 		static InterfaceTable _interfaces;			// All active interfaces
@@ -670,6 +689,9 @@ namespace RNS {
 			Bytes _pub;
 			double _value = 0;
 			uint32_t _rounds = 0;
+			// The resumable mining state: carried across budgeted ticks so the
+			// search converges over many ticks instead of restarting per tick.
+			Bytes _resume;
 			double _timeout = 0;
 			Link _link;
 		};

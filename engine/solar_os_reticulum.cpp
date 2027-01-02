@@ -1,4 +1,5 @@
 #include "solar_os_reticulum.h"
+#include "solar_os_rrcp.h"
 #include "reticulum_provider.h"
 #include "reticulum_files.h"
 #include "reticulum_host.h"
@@ -26,6 +27,7 @@ extern "C" {
 #include "solar_os_native_client.h"
 #include "solar_os_native_library_abi.h"
 #include "solar_os_native_support.h"
+#include "solar_os_reticulum_internal.h"
 #include "solar_os_reticulum_lora.h"
 #include "solar_os_reticulum_random.h"
 #include "solar_os_reticulum_tcp.h"
@@ -33,9 +35,17 @@ extern "C" {
 #include "solar_os_lxmf_internal.h"
 
 namespace {
+// Worker-plumbed flag: --debug drops the RNS log level to DEBUG
+// so sync-cycle internals are visible on the device log.
+static bool debug_enabled = false;
 
 constexpr const char *TAG = "reticulum";
-constexpr const char *kStorageRoot = "/sdcard/reticulum";
+/* SD mount points by board convention: /sdcard on SolarWriter-class
+ * boards, /mnt where the operator mounted the card by hand. */
+constexpr const char *kStorageRootSd = "/sdcard/reticulum";
+constexpr const char *kStorageRootMnt = "/mnt/reticulum";
+constexpr const char *kStorageRootFlash = "/flash/reticulum/storage";
+char storage_root[64] = {};
 constexpr const char *kIdentityLabel = "identity";
 constexpr size_t kPrivateKeySize = 64U;
 constexpr time_t kMinimumSaneTime = 1577836800;  // 2020-01-01
@@ -395,17 +405,44 @@ void offer_lxmf_default()
 
 esp_err_t create_instance_locked()
 {
-    if (reticulum_fs()->mkdir(kStorageRoot, false, true) != SOLAR_OS_NATIVE_OK) return ESP_FAIL;
+    /* The RNS storage root: the SD card when one is mounted, internal
+     * flash otherwise. Boards without a card run from flash; the module
+     * build disables the heavy RNS persistence (paths, known
+     * destinations), so flash use stays small. Re-resolved on every
+     * start, so inserting a card later moves the storage on the next
+     * boot. */
+    storage_root[0] = '\0';
+    const int sd_created = reticulum_fs()->mkdir(kStorageRootSd, false, true);
+    SOLAR_OS_LOGI(TAG, "storage mkdir %s -> %d", kStorageRootSd, sd_created);
+    if (sd_created == SOLAR_OS_NATIVE_OK) {
+        memcpy(storage_root, kStorageRootSd, strlen(kStorageRootSd) + 1U);
+    } else {
+        const int mnt_created = reticulum_fs()->mkdir(kStorageRootMnt, false, true);
+        SOLAR_OS_LOGI(TAG, "storage mkdir %s -> %d", kStorageRootMnt, mnt_created);
+        if (mnt_created == SOLAR_OS_NATIVE_OK) {
+            memcpy(storage_root, kStorageRootMnt, strlen(kStorageRootMnt) + 1U);
+        } else {
+            const int flash_created = reticulum_fs()->mkdir(kStorageRootFlash, false, true);
+            SOLAR_OS_LOGI(TAG, "storage mkdir %s -> %d", kStorageRootFlash, flash_created);
+            if (flash_created == SOLAR_OS_NATIVE_OK) {
+                memcpy(storage_root, kStorageRootFlash, strlen(kStorageRootFlash) + 1U);
+            } else {
+                return ESP_FAIL;
+            }
+        }
+    }
     /* A handle to shared state: microReticulum keeps its own copy. */
     microStore::FileSystem filesystem =
-        reticulum_filesystem(kStorageRoot);
-    if (!filesystem.init()) {
+        reticulum_filesystem(storage_root);
+    const bool store_ready = filesystem.init();
+    SOLAR_OS_LOGI(TAG, "storage init %s -> %d", storage_root, (int)store_ready);
+    if (!store_ready) {
         return ESP_FAIL;
     }
     RNS::Utilities::OS::register_filesystem(filesystem);
     reticulum = RNS::Reticulum();
     /* The constructor resets the storage path to ".". */
-    RNS::Reticulum::storagepath(kStorageRoot);
+    RNS::Reticulum::storagepath(storage_root);
     reticulum.transport_enabled(false);
     reticulum.probe_destination_enabled(false);
     reticulum.start();
@@ -422,6 +459,11 @@ esp_err_t create_instance_locked()
 }
 
 }  // namespace
+
+RNS::Reticulum *solar_os_reticulum_rns(void) { return &reticulum; }
+RNS::Identity *solar_os_reticulum_identity(void) { return &identity; }
+bool solar_os_reticulum_identity_ready(void) { return identity_set; }
+bool solar_os_reticulum_running(void) { return running; }
 
 esp_err_t reticulum_node_register(const solar_os_native_message_provider_api_v1_t *provider,
                                  solar_os_native_handle_t lease)
@@ -491,7 +533,16 @@ esp_err_t solar_os_reticulum_init(void)
         return error;
     }
     RNS::set_log_callback(log_bridge);
-    RNS::loglevel(RNS::LOG_NOTICE);
+    // While a bulk resource owns the link, stamp mining yields the whole
+    // tick: on MCU peers the stamp budget otherwise starves the resource
+    // path (observed live: 750 B/s under announce mining).
+    RNS::Transport::set_stamp_busy_probe([]() -> bool {
+        return solar_os_rrcp_active_resources() > 0;
+    });
+    // NOTICE by default; the worker's --debug flag drops to DEBUG so the
+    // sync-cycle internals (manifest diffs, pulls, custody) are visible
+    // on the device log while bringing a share up.
+    RNS::loglevel(debug_enabled ? RNS::LOG_DEBUG : RNS::LOG_NOTICE);
     initialized = true;
     return ESP_OK;
 }
@@ -646,8 +697,9 @@ esp_err_t solar_os_reticulum_start(const solar_os_reticulum_config_t *config)
         if (!instance_created) {
             error = create_instance_locked();
             if (error != ESP_OK) {
-                set_start_error("cannot use %s; is the SD card in?",
-                                kStorageRoot);
+                set_start_error("no Reticulum storage: neither %s, %s nor %s could be created; "
+                                "is an SD card in?",
+                                kStorageRootSd, kStorageRootMnt, kStorageRootFlash);
                 return error;
             }
         } else {
@@ -715,7 +767,7 @@ esp_err_t solar_os_reticulum_start(const solar_os_reticulum_config_t *config)
     }
     running = true;
     counters.last_error = ESP_OK;
-    SOLAR_OS_LOGI(TAG, "started, server=%s:%u radio=%s profile=%s",
+    SOLAR_OS_LOGI(TAG, "started, server=%s:%u radio=%s profile=%s build=ee40cfc5",
                   want_tcp ? host : "-", static_cast<unsigned>(port),
                   want_lora ? radio_name : "-", want_lora ? profile_name : "-");
     return ESP_OK;

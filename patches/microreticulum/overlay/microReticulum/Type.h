@@ -87,13 +87,6 @@
 #define RNS_PERSIST_KNOWN_DESTINATIONS 1
 #endif
 
-// RNS_PERSIST_STAMPS enabled by default, also when known destinations are not
-// persisted: it is one small record per local destination, and losing it means
-// mining the announce stamp again after every restart
-#ifndef RNS_PERSIST_STAMPS
-#define RNS_PERSIST_STAMPS 1
-#endif
-
 // RNS_PERSIST_HASHLIST enabled by default
 #ifndef RNS_PERSIST_HASHLIST
 #define RNS_PERSIST_HASHLIST 1
@@ -191,7 +184,7 @@ namespace RNS { namespace Type {
 		// this value more intelligently. One option could be inferring it
 		// from interface speed, but a better general approach would most
 		// probably be to let Reticulum somehow continously build a map of
-		// per-hop latencies and use this map for the timeout calculation. 
+		// per-hop latencies and use this map for the timeout calculation.
 		static const uint8_t DEFAULT_PER_HOP_TIMEOUT = 6;
 
 		static const uint16_t HASHLENGTH = 256;	// In bits
@@ -457,10 +450,10 @@ namespace RNS { namespace Type {
 			LRPROOF        = 0xFF,    // Packet is a link request proof
 		};
 
-    	// Context flag values
+        // Context flag values
 		enum context_flags {
-    		FLAG_SET       = 0x01,
-    		FLAG_UNSET     = 0x00,
+            FLAG_SET       = 0x01,
+            FLAG_UNSET     = 0x00,
 		};
 
 		// This is used to calculate allowable
@@ -474,7 +467,7 @@ namespace RNS { namespace Type {
 		//static const uint16_t ENCRYPTED_MDU  = floor((Reticulum::MDU-Identity::FERNET_OVERHEAD-Identity::KEYSIZE/16)/Identity::AES128_BLOCKSIZE)*Identity::AES128_BLOCKSIZE - 1;
 		//static const uint16_t ENCRYPTED_MDU;
 		static const uint16_t ENCRYPTED_MDU  = ((Reticulum::MDU-Identity::FERNET_OVERHEAD-Identity::KEYSIZE/16)/Identity::AES128_BLOCKSIZE)*Identity::AES128_BLOCKSIZE - 1;
-		// The maximum size of the payload data in a single encrypted packet 
+		// The maximum size of the payload data in a single encrypted packet
 		static const uint16_t PLAIN_MDU      = MDU;
 		// The maximum size of the payload data in a single unencrypted packet
 
@@ -575,6 +568,13 @@ namespace RNS { namespace Type {
 #ifndef RNS_LR_COST
 #define RNS_LR_COST 12.5
 #endif
+// RNS_PERSIST_STAMPS enabled by default, also when known destinations are not
+// persisted: it is one small record per local destination, and losing it means
+// mining the announce stamp again after every restart
+#ifndef RNS_PERSIST_STAMPS
+#define RNS_PERSIST_STAMPS 1
+#endif
+
 #ifndef RNS_STAMP_BUDGET
 #define RNS_STAMP_BUDGET 50
 #endif
@@ -594,8 +594,13 @@ namespace RNS { namespace Type {
 		static constexpr const double PR_COST            = RNS_PR_COST;            // Default required path request cost if no specifics configured or determined
 		static constexpr const double PR_VALUE           = RNS_PR_VALUE;           // Default target stamp value for emitted path requests
 		static constexpr const double LR_COST            = RNS_LR_COST;            // Default required link request cost if not explicitly announced or configured
+#ifdef RNS_STAMP_TIMEOUT
+		static constexpr const double LINK_STAMP_TIMEOUT = RNS_STAMP_TIMEOUT;      // Link request stamp generation timeout
+		static constexpr const double PR_STAMP_TIMEOUT   = RNS_STAMP_TIMEOUT;      // Path request stamp generation timeout
+#else
 		static constexpr const double LINK_STAMP_TIMEOUT = 15;                     // Default link request stamp generation timeout
 		static constexpr const double PR_STAMP_TIMEOUT   = 15;                     // Default path request stamp generation timeout
+#endif
 		static const uint16_t STAMP_BUDGET = RNS_STAMP_BUDGET;           // Maximum time in milliseconds spent mining stamps per jobs() tick
 
 #if RNS_NEIGHBOR_PROBING

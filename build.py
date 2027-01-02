@@ -14,6 +14,13 @@ import sys
 HERE = Path(__file__).resolve().parent
 ENGINE = HERE / "engine"
 VENDOR = HERE / "vendor" / "microreticulum"
+RRCP_VENDOR = HERE / "vendor" / "rrcp" / "cpp" / "src"
+DACAR_VENDOR = HERE / "vendor" / "dacar" / "cpp" / "src"
+
+# Dacar translation units the RRCP engine needs. PosixStore is the loose-file
+# backend (native only); RfedCompact and RnsChallenge bind Dacar's own RNS
+# transport, which the SolarOS module does not ship.
+DACAR_EXCLUDED = {"PosixStore.cpp", "RfedCompact.cpp", "RnsChallenge.cpp"}
 
 
 def build(root, sdk, output):
@@ -46,19 +53,50 @@ def build(root, sdk, output):
         args[args.index("-o") + 1] = str(obj)
         args.extend(["-fPIC", "-fvisibility=hidden", "-DSOLAR_OS_RETICULUM_EXTERNAL=1",
                      "-DSOLAR_OS_RETICULUM_NATIVE_CRYPTO=1",
-                     "-DUSTORE_USE_UNIVERSALFS=1", "-DRNS_USE_FS=1", "-DRNS_LOG_LEVEL=4",
+                     "-DUSTORE_USE_UNIVERSALFS=1", "-DUSTORE_MAX_VALUE_LEN=16384",
+                     "-DRNS_USE_FS=1", "-DRNS_LOG_LEVEL=5",
                      "-DRNS_PERSIST_PATHS=0", "-DRNS_PERSIST_KNOWN_DESTINATIONS=0",
+                     "-DRNS_STAMP_BUDGET=200", "-DRNS_STAMP_TIMEOUT=240",
                      "-DRNS_PERSIST_HASHLIST=0", "-DRNS_RESOURCE_MAX_TRANSFER_SIZE=131072",
                      "-I" + str(HERE), "-I" + str(ENGINE),
                      "-I" + str(VENDOR),
+                     "-I" + str(RRCP_VENDOR), "-I" + str(DACAR_VENDOR),
                      "-I" + str(HERE / "vendor/crypto")])
-        subprocess.run(args, cwd=entry["directory"], check=True)
+        if source.suffix == ".cpp" and (RRCP_VENDOR in source.parents or
+                DACAR_VENDOR in source.parents):
+            # GCC 15 dropped transitive <cstdint>; the vendored ports carry
+            # the same workaround upstream.
+            args.extend(["-include", "cstdint"])
+        try:
+            subprocess.run(args, cwd=entry["directory"], check=True,
+                           stderr=subprocess.PIPE, text=True)
+        except subprocess.CalledProcessError as failure:
+            for line in (failure.stderr or "").splitlines():
+                if "error:" in line:
+                    print(line, flush=True)
+            raise
         return obj
 
-    sources = [HERE / "library.cpp", HERE / "port.c", ENGINE / "reticulum_command.cpp",
-               ENGINE / "reticulum_files.cpp"]
+    sources = [HERE / "library.cpp", HERE / "port.c", ENGINE / "solar_os_dns.cpp", ENGINE / "reticulum_command.cpp",
+               ENGINE / "reticulum_files.cpp",
+               ENGINE / "solar_os_rrcp.cpp", ENGINE / "solar_os_rrcp_fs.cpp"]
     sources.extend(sorted((VENDOR / "microReticulum").rglob("*.cpp")))
+    # The attermann Crypto classes vendored beside microReticulum: the
+    # software SHA-256 that the stamp mining loop drives through the
+    # SHA256Prefix midstate (see the Hashes.cpp overlay).
+    sources.append(VENDOR / "SHA256.cpp")
+    sources.append(VENDOR / "Hash.cpp")
+    sources.append(VENDOR / "Crypto.cpp")
+    # The local shared-instance interface needs POSIX sockets, which the
+    # module does not carry: the device runs its own RNS stack and has no
+    # shared instance to attach to.
+    sources = [path for path in sources if "LocalInterface" not in path.name]
     sources.extend(sorted((VENDOR / "microReticulum").rglob("*.c")))
+    sources.extend(path for path in sorted(RRCP_VENDOR.rglob("*.cpp"))
+                   if path.name != "main.cpp"
+                   and path.name != "PosixFs.cpp")
+    sources.extend(path for path in sorted((DACAR_VENDOR / "Dacar").glob("*.cpp"))
+                   if path.name not in DACAR_EXCLUDED)
     sources.extend(HERE / "vendor/crypto/ed25519" / name for name in (
         "fe.c", "ge.c", "keypair.c", "sc.c",
         "sha512.c", "sign.c", "verify.c"))
@@ -93,7 +131,14 @@ def build(root, sdk, output):
     shutil.copyfile(debug, artifact)
     remove_noop_relocations(artifact)
     fix(artifact)
-    allowed = {"solar_os_native_library_host_v1", "memcpy", "memmove", "memset", "memcmp", "strlen"}
+    # The firmware's module import surface: the four SolarOS native host
+    # tables, the calls the native substrate exports (port.c resolves
+    # everything else in-module), and the ELF loader's libc table
+    # (strtol, strftime, strerror, __getreent). Anything beyond this set
+    # fails ELF symbol resolution on the device, so the verify is the
+    # contract — extend it only together with the firmware.
+    allowed = {"solar_os_native_library_host_v1", "memcpy", "memmove", "memset",
+               "memcmp", "strlen", "strtol", "strftime", "strerror", "__getreent"}
     verify(artifact, allowed)
     run("strip", "--strip-unneeded", "--remove-section=.got.loc", "--remove-section=.dynamic",
         "--remove-section=.xt.lit", "--remove-section=.xt.prop", "--remove-section=.xtensa.info", artifact)

@@ -33,6 +33,24 @@ REPOSITORIES = {
             ("LICENSE", "LICENSE.microreticulum.txt"),
         ],
     ),
+    "Crypto": (
+        "https://github.com/attermann/Crypto.git",
+        "984dc891330986c302a86c4e312d4f5abcc28359",
+        [
+            ("Crypto.h", "Crypto.h"),
+            ("Hash.h", "Hash.h"),
+            ("SHA256.h", "SHA256.h"),
+            ("SHA256.cpp", "SHA256.cpp"),
+            ("SHA512.h", "SHA512.h"),
+            ("SHA512.cpp", "SHA512.cpp"),
+            ("Hash.cpp", "Hash.cpp"),
+            ("Crypto.cpp", "Crypto.cpp"),
+            ("utility/RotateUtil.h", "utility/RotateUtil.h"),
+            ("utility/EndianUtil.h", "utility/EndianUtil.h"),
+            ("utility/ProgMemUtil.h", "utility/ProgMemUtil.h"),
+            ("LICENSE", "LICENSE.crypto.txt"),
+        ],
+    ),
     "microStore": (
         "https://github.com/zerokelvin-dev/microStore.git",
         "d5282e6d8849dfd3a2ba9999a5ef403310ed292d",
@@ -203,9 +221,13 @@ def build(output: Path) -> None:
 
     for relative in EXCLUDED:
         target = output / relative
+        # Tolerant: upstream restructurings (e.g. microStore moving to its
+        # own repository) make entries stale, and a missing path is exactly
+        # the state the entry wants. Fail only on the paths that exist and
+        # cannot be removed.
         if target.is_dir():
             shutil.rmtree(target)
-        else:
+        elif target.exists():
             target.unlink()
 
     shutil.copytree(OVERLAY, output, dirs_exist_ok=True)

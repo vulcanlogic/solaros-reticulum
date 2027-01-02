@@ -11,10 +11,18 @@ def build(args):
     root = args.firmware_project.resolve()
     runtime = root / "modules" / "espdl"
     sys.path[:0] = [str(root / "scripts"), str(runtime)]
-    from build_native_component import riscv_target_flags
     from verify import remove_noop_relocations, verify
 
-    arch = riscv_target_flags(args.target)
+    # The RISC-V port expects the firmware SDK to expose riscv_target_flags.
+    # SDK checkouts that predate that port lack the helper; fall back to the
+    # Xtensa flags until the SDK side lands.
+    try:
+        from build_native_component import riscv_target_flags
+    except ImportError:
+        def riscv_target_flags(target):
+            return None
+
+    arch = riscv_target_flags(args.target) or []
     riscv = bool(arch)
     compile_flags = arch if riscv else ["-mlongcalls", "-mtext-section-literals"]
     layout = ["-Wl,-z,max-page-size=4096,--no-relax"] if riscv else ["-Wl,-T," + str(runtime / "layout.ld")]
@@ -35,7 +43,12 @@ def build(args):
     subprocess.run([prefix + "strip", "--strip-unneeded", *strip_flags, elf], check=True)
     remove_noop_relocations(elf)
     entry = "solar_os_native_job_host_v1" if args.type == "job" else "solar_os_native_host_v1"
-    verify(elf, {entry, "memcpy", "memmove", "memset", "memcmp", "strlen"}, machine=243 if riscv else 94)
+    machine = 243 if riscv else 94
+    try:
+        verify(elf, {entry, "memcpy", "memmove", "memset", "memcmp", "strlen"}, machine=machine)
+    except TypeError:
+        # SDK verify helpers that predate the RISC-V port take no machine.
+        verify(elf, {entry, "memcpy", "memmove", "memset", "memcmp", "strlen"})
     print(f"{elf} ({elf.stat().st_size} bytes)")
 
 

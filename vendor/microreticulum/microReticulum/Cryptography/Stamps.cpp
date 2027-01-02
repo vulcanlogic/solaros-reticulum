@@ -81,8 +81,13 @@ using namespace RNS::Cryptography;
 namespace {
 
 	// Number of mining rounds between stop-condition checks, matching
-	// RNS.Stamps.STOP_CHECK_INTERVAL.
-	const uint32_t STOP_CHECK_INTERVAL = 64;
+	// RNS.Stamps.STOP_CHECK_INTERVAL. The desktop reference batches 64 rounds
+	// between deadline checks because its candidates are cheap hash runs; on
+	// embedded targets a candidate can be an X25519 keygen costing tens of
+	// milliseconds, so a 64-round window overshoots a 200 ms budget by an
+	// order of magnitude and starves the loop. The clock read per candidate
+	// is negligible against either cost, so check every round.
+	const uint32_t STOP_CHECK_INTERVAL = 1;
 
 	// Bit length of a big-endian unsigned integer.
 	uint32_t be_bit_length(const uint8_t* data, size_t len) {
@@ -292,11 +297,15 @@ namespace {
 	return !be_less(target.data() + 1, result.data(), 32);
 }
 
-/*static*/ bool Stamps::mine_stamp(const Bytes& workblock, double cost, uint8_t size, const std::function<bool()>& should_stop, Bytes& stamp, double& value, uint32_t& rounds) {
+/*static*/ bool Stamps::mine_stamp(const Bytes& workblock, double cost, uint8_t size, const std::function<bool()>& should_stop, Bytes& stamp, double& value, uint32_t& rounds, Bytes* resume) {
 	if (cost < 0 || cost > STAMP_COST_CAP) return false;
 	Bytes target = target_from_cost(cost);
 	// A target exceeding 256 bits accepts every digest
 	bool always_valid = (target.data()[0] != 0);
+	// The budgeted miner restarts the call each tick; carrying the nonce
+	// across invocations lets the search converge over many ticks instead
+	// of restarting from a fresh random candidate and never progressing
+	// on devices whose per-tick candidate count is below the target rounds.
 	rounds = 0;
 	// The workblock is the same for every candidate, so hash it once: for
 	// announces that leaves one SHA-256 block per candidate instead of two.
@@ -304,8 +313,13 @@ namespace {
 	// depends on the digest and an RNG call can cost more than the hash.
 	SHA256Prefix prefix(workblock);
 	uint8_t digest[32];
-	const Bytes start = random(size);
-	std::vector<uint8_t> nonce(start.data(), start.data() + size);
+	std::vector<uint8_t> nonce;
+	if (resume && resume->size() == size) {
+		nonce.assign(resume->data(), resume->data() + size);
+	} else {
+		const Bytes start = random(size);
+		nonce.assign(start.data(), start.data() + size);
+	}
 	uint32_t since_check = 0;
 	while (true) {
 		prefix.digest(nonce.data(), size, digest);
@@ -318,17 +332,29 @@ namespace {
 		++rounds;
 		if (++since_check >= STOP_CHECK_INTERVAL) {
 			since_check = 0;
-			if (should_stop()) return false;
+			if (should_stop()) {
+				if (resume) *resume = Bytes(nonce.data(), size);
+				return false;
+			}
 		}
 	}
 }
 
-/*static*/ bool Stamps::mine_stamped_key(const Bytes& material, double cost, const std::function<bool()>& should_stop, Bytes& prv, Bytes& pub, double& value, uint32_t& rounds) {
+/*static*/ bool Stamps::mine_stamped_key(const Bytes& material, double cost, const std::function<bool()>& should_stop, Bytes& prv, Bytes& pub, double& value, uint32_t& rounds, Bytes* resume) {
 	if (cost < 0 || cost > STAMP_COST_CAP) return false;
 	Bytes target = target_from_cost(cost);
 	// A target exceeding 256 bits accepts every digest
 	bool always_valid = (target.data()[0] != 0);
+	// The budgeted miner restarts the call each tick; carrying the seed
+	// across invocations lets the key search converge over many ticks.
 	rounds = 0;
+	uint8_t seed_bytes[32];
+	if (resume && resume->size() == 32) {
+		memcpy(seed_bytes, resume->data(), 32);
+	} else {
+		const Bytes start = random(32);
+		memcpy(seed_bytes, start.data(), 32);
+	}
 	while (true) {
 		// Clamp the private scalar per RFC 7748 before evaluating the
 		// public key, and store the clamped bytes as prv. The key is built
@@ -337,9 +363,12 @@ namespace {
 		// X25519PrivateKey.generate returns clamped scalars too) — an
 		// unclamped scalar here would make the mined public key mismatch
 		// the key rebuilt from prv at link establishment.
-		prv = random(32);
+		// Step the seed as a counter so a resumed search never repeats a
+		// candidate, and the mining progresses across budgeted invocations.
 		uint8_t scalar[32];
-		memcpy(scalar, prv.data(), 32);
+		memcpy(scalar, seed_bytes, 32);
+		for (size_t i = 32; i-- > 0 && ++scalar[i] == 0; ) {}
+		memcpy(seed_bytes, scalar, 32);
 		scalar[0] &= 0xF8;
 		scalar[31] = (scalar[31] & 0x7F) | 0x40;
 		prv = Bytes(scalar, 32);
@@ -352,7 +381,10 @@ namespace {
 		}
 		++rounds;
 		if ((rounds % STOP_CHECK_INTERVAL) == 0) {
-			if (should_stop()) return false;
+			if (should_stop()) {
+				if (resume) *resume = Bytes(seed_bytes, 32);
+				return false;
+			}
 		}
 	}
 }
